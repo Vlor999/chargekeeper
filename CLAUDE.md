@@ -16,7 +16,7 @@ make         # Release build (Developer ID identity in the keychain)
 - Every visible change: simulation report validated once by the user (`.claude/rules/test.md` § Simulator), or a local demo (rendered snapshot or local build in `/Applications`) validated by the user when the kit does not cover the change, before commit/release. No release without validation.
 - Branches: work on `dev` (or a branch → PR to `dev`). `main` only accepts PRs from `dev`; a merge with a new `VERSION` triggers the release.
 - Detailed rules: `.claude/rules/` (`project`, `swift`, `test`, `subagents`).
-- Skills: `worktree` (task → PR to `dev`), `mr-review` (PR review), `grill-me` (stress-test a plan).
+- Skills: `worktree` (task → PR to `dev`), `mr-review` (PR review), `grilling` (global, stress-test a plan).
 - Release and secrets: `docs/release.md`.
 
 ## Dev workflow
