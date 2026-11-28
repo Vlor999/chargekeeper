@@ -25,3 +25,9 @@ Sources name the PR, commit, issue or rule file, and the Claude Code session fil
 
 | # | Title | Status | Date |
 |---|---|---|---|
+| [0001](0001-menu-bar-app-and-root-service.md) | Menu bar app and a root service registered with SMAppService | Accepted | 2026-10-25 |
+| [0002](0002-socket-protocol-validated-and-compatible.md) | Socket protocol: admin-only, validated in the service, compatible both ways | Accepted | 2026-10-25 |
+| [0003](0003-charge-limit-backends.md) | Charge limit through macOS's native limit, with SMC keys below 80 % and on older firmware | Accepted | 2026-10-25 |
+| [0004](0004-diagnostic-log-files-read-by-app.md) | Diagnostic log: daily files written by the service, read directly by the app | Accepted | 2026-11-03 |
+| [0005](0005-re-register-service-on-bundle-change.md) | Re-register the service when the bundle path or build changes | Superseded by 0006 | 2026-10-25 |
+| [0006](0006-keep-legacy-jauge-identifiers.md) | Keep the internal Jauge identifiers after the rename to ChargeKeeper | Accepted | 2026-10-25 |
