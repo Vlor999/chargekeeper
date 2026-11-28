@@ -37,3 +37,5 @@ Sources name the PR, commit, issue or rule file, and the Claude Code session fil
 | [0010](0010-warn-on-sleep-disabled-without-reason.md) | Warn when sleep is disabled with no known reason, and keep the sleep reset before an update exit | Accepted | 2026-11-20 |
 | [0011](0011-continuous-powermetrics-in-service.md) | CPU, GPU and Neural Engine power from powermetrics running continuously in the root service | Accepted | 2026-11-08 |
 | [0012](0012-fixed-power-sampling-intervals.md) | Power sampling interval: a closed list with Off, set in Settings | Accepted | 2026-11-09 |
+| [0013](0013-nothing-runs-without-window.md) | The app runs nothing while no window is open | Accepted | 2026-10-25 |
+| [0014](0014-english-ui-with-french-table.md) | English UI source with a French table, and an English-only repository | Accepted | 2026-10-25 |
