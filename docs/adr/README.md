@@ -31,3 +31,7 @@ Sources name the PR, commit, issue or rule file, and the Claude Code session fil
 | [0004](0004-diagnostic-log-files-read-by-app.md) | Diagnostic log: daily files written by the service, read directly by the app | Accepted | 2026-11-03 |
 | [0005](0005-re-register-service-on-bundle-change.md) | Re-register the service when the bundle path or build changes | Superseded by 0006 | 2026-10-25 |
 | [0006](0006-keep-legacy-jauge-identifiers.md) | Keep the internal Jauge identifiers after the rename to ChargeKeeper | Accepted | 2026-10-25 |
+| [0007](0007-battery-safety-on-exit-and-recovery.md) | Never leave discharge on or sleep disabled after the service exits or crashes | Accepted | 2026-10-25 |
+| [0008](0008-keep-awake-in-root-service.md) | Keep awake runs in the root service, with a sleep assertion and a closed list of durations | Accepted | 2026-11-20 |
+| [0009](0009-lid-closed-keep-awake-on-battery.md) | Lid-closed keep awake is allowed on battery, guarded by a battery threshold | Accepted | 2026-11-20 |
+| [0010](0010-warn-on-sleep-disabled-without-reason.md) | Warn when sleep is disabled with no known reason, and keep the sleep reset before an update exit | Accepted | 2026-11-20 |
