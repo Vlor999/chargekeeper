@@ -39,3 +39,7 @@ Sources name the PR, commit, issue or rule file, and the Claude Code session fil
 | [0012](0012-fixed-power-sampling-intervals.md) | Power sampling interval: a closed list with Off, set in Settings | Accepted | 2026-11-09 |
 | [0013](0013-nothing-runs-without-window.md) | The app runs nothing while no window is open | Accepted | 2026-10-25 |
 | [0014](0014-english-ui-with-french-table.md) | English UI source with a French table, and an English-only repository | Accepted | 2026-10-25 |
+| [0015](0015-dev-main-branch-model.md) | Work on dev; a merge to main with a new VERSION is the release | Accepted | 2026-10-25 |
+| [0016](0016-release-pipeline-supply-chain.md) | Signed and notarized releases in CI, with third-party code pinned and fetched before secrets | Accepted | 2026-10-25 |
+| [0017](0017-sparkle-updates-with-install-banner.md) | Sparkle silent updates, with an install banner in the menu | Accepted | 2026-10-27 |
+| [0018](0018-no-explanatory-comments.md) | No comment explains code; exceptions and tracked debt use fixed one-line forms | Accepted | 2026-11-25 |
