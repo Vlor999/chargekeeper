@@ -35,3 +35,5 @@ Sources name the PR, commit, issue or rule file, and the Claude Code session fil
 | [0008](0008-keep-awake-in-root-service.md) | Keep awake runs in the root service, with a sleep assertion and a closed list of durations | Accepted | 2026-11-20 |
 | [0009](0009-lid-closed-keep-awake-on-battery.md) | Lid-closed keep awake is allowed on battery, guarded by a battery threshold | Accepted | 2026-11-20 |
 | [0010](0010-warn-on-sleep-disabled-without-reason.md) | Warn when sleep is disabled with no known reason, and keep the sleep reset before an update exit | Accepted | 2026-11-20 |
+| [0011](0011-continuous-powermetrics-in-service.md) | CPU, GPU and Neural Engine power from powermetrics running continuously in the root service | Accepted | 2026-11-08 |
+| [0012](0012-fixed-power-sampling-intervals.md) | Power sampling interval: a closed list with Off, set in Settings | Accepted | 2026-11-09 |
