@@ -66,21 +66,38 @@ func readBattery() -> Reading? {
             return (port: port, watts: watts(milliwatts: d["Watts"] as? Int ?? 0), max: mw > 0 ? watts(milliwatts: mw) : nil)
         }
     }
-    let active = usbCOutputs.filter { $0.watts > 0.1 }.map(\.port)
-    if portNamesNeedRefresh(activePorts: active) {
-        portNames = (active, active.isEmpty ? [:] : usbDeviceNamesByPortIndex())
-    }
-    r.ports = usbCOutputs.map { PortPower(deviceName: portNames.names[$0.port], watts: $0.watts, negotiatedWatts: $0.max) }
+    refreshUSBDeviceNamesAfterAttachOrRemoval()
+    r.ports = usbCOutputs.map { PortPower(deviceName: usbDeviceNames[$0.port], watts: $0.watts, negotiatedWatts: $0.max) }
     r.temperature = smcTemperature()
     return r
 }
 
-// ponytail: names are refreshed only when the set of charging ports changes, so a device swapped within one tick keeps the old name (https://github.com/Vlor999/chargekeeper/issues/63)
-private var portNames: (ports: [Int], names: [Int: String]) = ([], [:])
+private var usbDeviceNames: [Int: String] = [:]
+private var usbDevicesChanged = true
+private let usbDeviceNotifications = notifyOnUSBDeviceAttachOrRemoval()
 
-private func portNamesNeedRefresh(activePorts: [Int]) -> Bool {
-    let activePortStillUnnamed = activePorts.contains { portNames.names[$0] == nil }
-    return activePorts != portNames.ports || activePortStillUnnamed
+private func refreshUSBDeviceNamesAfterAttachOrRemoval() {
+    guard usbDevicesChanged || usbDeviceNotifications == nil else { return }
+    usbDevicesChanged = false
+    usbDeviceNames = usbDeviceNamesByPortIndex()
+}
+
+private func drain(_ it: io_iterator_t) {
+    while case let d = IOIteratorNext(it), d != 0 { IOObjectRelease(d) }
+}
+
+private func notifyOnUSBDeviceAttachOrRemoval() -> IONotificationPortRef? {
+    guard let port = IONotificationPortCreate(kIOMainPortDefault) else { log("USB device notifications unavailable", .error); return nil }
+    CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .defaultMode)
+    let markChanged: IOServiceMatchingCallback = { _, it in usbDevicesChanged = true; drain(it) }
+    for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+        var it: io_iterator_t = 0
+        guard IOServiceAddMatchingNotification(port, type, IOServiceMatching("IOUSBHostDevice"), markChanged, nil, &it) == KERN_SUCCESS else {
+            log("USB device notification \(type) failed", .error); continue
+        }
+        drain(it)
+    }
+    return port
 }
 
 private func registryProperty(_ entry: io_registry_entry_t, _ key: String) -> Any? {
