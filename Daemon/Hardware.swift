@@ -88,15 +88,20 @@ private func drain(_ it: io_iterator_t) {
 
 private func notifyOnUSBDeviceAttachOrRemoval() -> IONotificationPortRef? {
     guard let port = IONotificationPortCreate(kIOMainPortDefault) else { log("USB device notifications unavailable", .error); return nil }
-    CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .defaultMode)
     let markChanged: IOServiceMatchingCallback = { _, it in usbDevicesChanged = true; drain(it) }
+    var armed: [io_iterator_t] = []
     for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
         var it: io_iterator_t = 0
         guard IOServiceAddMatchingNotification(port, type, IOServiceMatching(usbHostDeviceServiceClass), markChanged, nil, &it) == KERN_SUCCESS else {
-            log("USB device notification \(type) failed", .error); continue
+            log("USB device notification \(type) failed", .error)
+            armed.forEach { IOObjectRelease($0) }
+            IONotificationPortDestroy(port)
+            return nil
         }
         drain(it)
+        armed.append(it)
     }
+    CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .defaultMode)
     return port
 }
 
