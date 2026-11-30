@@ -77,7 +77,7 @@ private var usbDevicesChanged = true
 private let usbDeviceNotifications = notifyOnUSBDeviceAttachOrRemoval()
 
 private func refreshUSBDeviceNamesAfterAttachOrRemoval() {
-    guard usbDevicesChanged || usbDeviceNotifications == nil else { return }
+    guard usbDeviceNotifications == nil || usbDevicesChanged else { return }
     usbDevicesChanged = false
     usbDeviceNames = usbDeviceNamesByPortIndex()
 }
