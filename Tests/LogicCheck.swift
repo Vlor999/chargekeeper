@@ -842,6 +842,21 @@ func healthStatus() -> Status {
            history: [], battery: nil, lastCalibration: nil, systemSettingsChargeLimit: nil)
 }
 
+func statusChangeIgnoresOnlyTheSnapshotReadTime() {
+    var read = healthStatus()
+    read.battery = BatterySnapshot(date: Date(timeIntervalSince1970: 0), percent: 80)
+    var reread = read
+    reread.battery?.date = Date(timeIntervalSince1970: 30)
+    assert(statusChanged(from: nil, to: read))
+    assert(!statusChanged(from: read, to: reread))
+    var charged = reread
+    charged.percent = 81
+    assert(statusChanged(from: read, to: charged))
+    var loaded = reread
+    loaded.systemWatts = 12.5
+    assert(statusChanged(from: read, to: loaded))
+}
+
 func healthHistoryRidesOnlyInItsReply() {
     var wire = healthStatus()
     assert(!String(decoding: try! JSONEncoder().encode(wire), as: UTF8.self).contains("healthHistory"))
@@ -1117,7 +1132,8 @@ func keepAwakeEndedFromOlderServiceSplitsOnBatteryLevel() {
 func legacyInstallNamesUnchanged() {
     assert(socketPath == "/var/run/jauge.sock" && logDir == "/Library/Application Support/Jauge/Logs")
     assert(DarwinNotification.allCases.map(\.name) == ["com.vlor999.jauge.calibrationDone", "com.vlor999.jauge.heatProtect",
-                                                        "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached"])
+                                                        "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached",
+                                                        "com.vlor999.jauge.statusChanged"])
 }
 
 func taskMergeKeepsNewestLastRunPerTask() {
@@ -1368,6 +1384,7 @@ let checks: [() -> Void] = [
     thinningCutoffUsesNowNotInsertedPoint,
     calibrationPointReplacesDailyPointOfSameTick,
     healthHistoryRequestRoundTrips,
+    statusChangeIgnoresOnlyTheSnapshotReadTime,
     healthHistoryRidesOnlyInItsReply,
     olderHealthPayloadsDecode,
     healthRangeStartsThreeMonthsOrOneYearBack,
