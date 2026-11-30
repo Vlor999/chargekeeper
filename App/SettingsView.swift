@@ -131,14 +131,14 @@ struct SettingsPaneView: View {
         }
     }
 
-    @AppStorage(languageKey) private var language = "system"
+    @AppStorage(languageKey) private var language = AppLanguage.system
 
     var general: some View {
         Form {
             Picker(tr("Language"), selection: $language) {
-                Text(tr("System")).tag("system")
-                Text("English").tag("en")
-                Text("Français").tag("fr")
+                Text(tr("System")).tag(AppLanguage.system)
+                Text("English").tag(AppLanguage.en)
+                Text("Français").tag(AppLanguage.fr)
             }
             .searchResultAnchor(.language)
             Toggle(tr("Open at login"), isOn: Binding(

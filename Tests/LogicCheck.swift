@@ -11,7 +11,7 @@ func at(_ t: TimeInterval) -> Date { Date(timeIntervalSince1970: t) }
 
 func d(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
 
-func useLanguage(_ code: String) { UserDefaults.standard.register(defaults: [languageKey: code]) }
+func useLanguage(_ language: AppLanguage) { UserDefaults.standard.register(defaults: [languageKey: language.rawValue]) }
 
 func withPreferredLanguage(_ preferred: String, _ check: () -> Void) {
     let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
@@ -209,23 +209,23 @@ func olderAppsReadHistoryText() {
 }
 
 func historyRendersInFrench() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     assert(localizedHistory(calibrationDoneEntry) == "Calibration terminée : 7100 → 7180\u{00A0}mAh, santé 82,8 → 83,7\u{00A0}%, 278 cycles")
     assert(localizedHistory(HistoryEntry(event: .calibrationPhase, phase: .dischargeTo10)) == "Calibration : décharge jusqu'à 10\u{00A0}%")
 }
 
 func localeFollowsTextLanguageKeepsRegion() {
-    assert(uiLocale(language: "en", preferred: "fr-FR").language.languageCode?.identifier == "en")
-    assert(uiLocale(language: "fr", preferred: "fr-CA").region?.identifier == "CA")
-    assert(uiLocale(language: "en", preferred: nil).identifier == "en")
-    useLanguage("system")
-    assert(appLocale.language.languageCode?.identifier == appLanguage)
+    assert(uiLocale(language: .en, preferred: "fr-FR").language.languageCode?.identifier == "en")
+    assert(uiLocale(language: .fr, preferred: "fr-CA").region?.identifier == "CA")
+    assert(uiLocale(language: .en, preferred: nil).identifier == "en")
+    useLanguage(.system)
+    assert(appLocale.language.languageCode?.identifier == appLanguage.rawValue)
 }
 
 func numbersDatesAndDurationsFollowFrench() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     assert(celsius(31.24) == "31,2 °C" && celsius(nil) == "--" && watts(13.4) == "13,4 W")
     var paris = Calendar(identifier: .gregorian); paris.timeZone = TimeZone(identifier: "Europe/Paris")!
     let oct30 = paris.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 21, minute: 5))!
@@ -235,50 +235,50 @@ func numbersDatesAndDurationsFollowFrench() {
 }
 
 func numberUsesTheLanguageDecimalSeparatorWithoutGrouping() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(number(82.8, decimals: 1) == "82.8" && number(7180) == "7180") }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(number(82.8, decimals: 1) == "82,8" && number(7180) == "7180") }
 }
 
 func celsiusShowsOneDecimalOrDashesWhenUnknown() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(celsius(31.24) == "31.2 °C" && celsius(nil) == "--") }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(celsius(31.24) == "31,2 °C" && celsius(nil) == "--") }
 }
 
 func wattsShowOneDecimal() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(watts(13.3) == "13.3 W") }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(watts(13.3) == "13,3 W") }
 }
 
 func dateTimeShowsAbbreviatedDateAndShortTime() {
-    defer { useLanguage("system") }
+    defer { useLanguage(.system) }
     var local = Calendar(identifier: .gregorian); local.timeZone = .current
     let oct30 = local.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 9, minute: 41))!
-    useLanguage("en")
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(dateTime(oct30) == "Oct 30, 2026 at 9:41\u{202F}AM", dateTime(oct30)) }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(dateTime(oct30) == "30 oct. 2026 à 9:41", dateTime(oct30)) }
 }
 
 func approxDurationRoundsToMinutesThenHoursAndMinutes() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     assert(approxDuration(1500) == "~25 min" && approxDuration(1530) == "~26 min" && approxDuration(20) == "~1 min" && approxDuration(3900) == "~1 h 05 min")
-    useLanguage("fr")
+    useLanguage(.fr)
     assert(approxDuration(1500) == "~25 min" && approxDuration(1530) == "~26 min" && approxDuration(20) == "~1 min" && approxDuration(3900) == "~1 h 05 min")
 }
 
 func menuAndNotificationStringsAreTranslated() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     assert(tr("Plug in the adapter to continue calibration") != "Plug in the adapter to continue calibration")
     assert(tr("Calibration paused") == "Calibration en pause" && tr("Calibration needs the adapter") == "Calibration en attente de l'adaptateur")
     assert(tr("%@ min left", "35") == "encore 35 min" && tr("Step %d/%d", 2, 5) == "Étape 2/5")
@@ -879,8 +879,8 @@ func healthSpanPicksDaysMonthsOrYears() {
 }
 
 func healthChartStringsAreTranslated() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     for k in ["3 months", "1 year", "All", "Health over time", "Not enough data yet: one point is recorded per day.", "Period",
               "%d days", "1 day", "%d months", "%d years", "%@ points in %@", "no new cycle", "+1 cycle", "+%d cycles",
               "Health history unavailable: the ChargeKeeper service did not answer (restart it after an update)."] { assert(tr(k) != k, k) }
@@ -1258,6 +1258,26 @@ func flowCrestStartsBeforeTheSourceAndWrapsEachPeriod() {
     assert(abs(midCycle.centerX - 192) < 1e-9 && midCycle.halfWidth == 50)
 }
 
+func savedLanguageReadsBackAsTheSameLanguage() {
+    defer { useLanguage(.system) }
+    for (saved, language) in [("fr", AppLanguage.fr), ("en", .en), ("system", .system)] {
+        UserDefaults.standard.register(defaults: [languageKey: saved])
+        assert(AppLanguage(stored: UserDefaults.standard.string(forKey: languageKey)) == language, saved)
+    }
+    UserDefaults.standard.register(defaults: [languageKey: "fr"])
+    withPreferredLanguage("en-US") { assert(appLanguage == .fr) }
+}
+
+func unknownOrMissingSavedLanguageReadsAsSystem() {
+    assert(AppLanguage(stored: "de") == .system && AppLanguage(stored: "") == .system && AppLanguage(stored: nil) == .system)
+}
+
+func systemLanguageFollowsThePreferredLanguage() {
+    assert(AppLanguage.system.resolved(preferred: "fr-CA") == .fr && AppLanguage.system.resolved(preferred: "en-GB") == .en)
+    assert(AppLanguage.system.resolved(preferred: "de-DE") == .en && AppLanguage.system.resolved(preferred: nil) == .en)
+    assert(AppLanguage.fr.resolved(preferred: "en-US") == .fr && AppLanguage.en.resolved(preferred: "fr-FR") == .en)
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     manualDischargeStopsAtLimit,
@@ -1414,6 +1434,9 @@ let checks: [() -> Void] = [
     timeToFullFromBelowTaperAddsTheTaper,
     timeToFullFromAboveTaperFollowsTheFallingCurrent,
     timeToLimitInsideTaperStopsAtTheLimit,
+    savedLanguageReadsBackAsTheSameLanguage,
+    unknownOrMissingSavedLanguageReadsAsSystem,
+    systemLanguageFollowsThePreferredLanguage,
 ]
 for check in checks { check() }
 print("logic ok")
