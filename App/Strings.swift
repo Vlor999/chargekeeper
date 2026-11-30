@@ -2,23 +2,33 @@ import Foundation
 
 let languageKey = "language"
 
-var appLanguage: String {
-    let pref = UserDefaults.standard.string(forKey: languageKey) ?? "system"
-    if pref != "system" { return pref }
-    return Locale.preferredLanguages.first?.hasPrefix("fr") == true ? "fr" : "en"
+enum AppLanguage: String {
+    case system, en, fr
+
+    init(stored: String?) { self = stored.flatMap(AppLanguage.init(rawValue:)) ?? .system }
+
+    func resolved(preferred: String?) -> AppLanguage {
+        guard self == .system else { return self }
+        return preferred?.hasPrefix(AppLanguage.fr.rawValue) == true ? .fr : .en
+    }
+}
+
+var appLanguage: AppLanguage {
+    AppLanguage(stored: UserDefaults.standard.string(forKey: languageKey)).resolved(preferred: Locale.preferredLanguages.first)
 }
 
 func tr(_ en: String, _ args: CVarArg...) -> String { tr(en, args) }
 
 func tr(_ en: String, _ args: [CVarArg]) -> String {
-    let s = appLanguage == "fr" ? (french[en] ?? en) : en
+    let s = appLanguage == .fr ? (french[en] ?? en) : en
     return args.isEmpty ? s : String(format: s, arguments: args)
 }
 
 var appLocale: Locale { uiLocale(language: appLanguage, preferred: Locale.preferredLanguages.first) }
 
-func uiLocale(language: String, preferred: String?) -> Locale {
-    Locale(identifier: preferred.map { $0.hasPrefix(language) ? $0 : language } ?? language)
+func uiLocale(language: AppLanguage, preferred: String?) -> Locale {
+    let code = language.rawValue
+    return Locale(identifier: preferred.map { $0.hasPrefix(code) ? $0 : code } ?? code)
 }
 
 func number(_ v: Double, decimals: Int = 0) -> String {
