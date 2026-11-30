@@ -92,7 +92,7 @@ private func notifyOnUSBDeviceAttachOrRemoval() -> IONotificationPortRef? {
     let markChanged: IOServiceMatchingCallback = { _, it in usbDevicesChanged = true; drain(it) }
     for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
         var it: io_iterator_t = 0
-        guard IOServiceAddMatchingNotification(port, type, IOServiceMatching("IOUSBHostDevice"), markChanged, nil, &it) == KERN_SUCCESS else {
+        guard IOServiceAddMatchingNotification(port, type, IOServiceMatching(usbHostDeviceServiceClass), markChanged, nil, &it) == KERN_SUCCESS else {
             log("USB device notification \(type) failed", .error); continue
         }
         drain(it)
@@ -121,7 +121,7 @@ private func iterationOrderIndependentPick(_ existing: String?, _ new: String) -
 // ponytail: PortIndex of PowerOutDetails is assumed equal to usb-c-port-number (both from 1), checked on one Mac only (https://github.com/Vlor999/chargekeeper/issues/65)
 private func usbDeviceNamesByPortIndex() -> [Int: String] {
     var it: io_iterator_t = 0
-    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &it) == KERN_SUCCESS else { return [:] }
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(usbHostDeviceServiceClass), &it) == KERN_SUCCESS else { return [:] }
     defer { IOObjectRelease(it) }
     var names: [Int: String] = [:]
     while case let d = IOIteratorNext(it), d != 0 {
