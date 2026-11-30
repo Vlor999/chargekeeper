@@ -13,8 +13,14 @@ struct Inputs {
     var now: Date
 }
 
-func adapterPowerContract(maxPowerMilliwatts: [Int]) -> Bool? {
-    maxPowerMilliwatts.isEmpty ? nil : maxPowerMilliwatts.contains { $0 > 0 }
+struct PortControllerReading {
+    var attachCount: Int
+    var detachCount: Int
+    var maxPowerMilliwatts: Int
+}
+
+func adapterPowerContract(_ ports: [PortControllerReading]) -> Bool? {
+    ports.isEmpty ? nil : ports.contains { $0.attachCount > $0.detachCount && $0.maxPowerMilliwatts > 0 }
 }
 
 func adapterConnected(externalConnected: Bool, powerContract: Bool?, dischargeForced: Bool) -> Bool {
