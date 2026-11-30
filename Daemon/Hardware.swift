@@ -48,7 +48,7 @@ func readBattery(dischargeForced: Bool) -> Reading? {
     var r = Reading()
     let cur = p["CurrentCapacity"] as? Int ?? 0, max = p["MaxCapacity"] as? Int ?? 100
     r.percent = max > 0 ? cur * 100 / max : cur
-    // exception: ExternalConnected is suspected to read false while CHIE/CH0I force a discharge on the adapter (https://github.com/Vlor999/chargekeeper/issues/70)
+    // exception: ExternalConnected reads false while CHIE forces a discharge with the adapter plugged, the PD contract stays (https://github.com/Vlor999/chargekeeper/issues/70)
     r.adapter = adapterConnected(externalConnected: p["ExternalConnected"] as? Bool ?? false, powerContract: adapterPowerContract(portControllerReadings(p["PortControllerInfo"])),
                                  dischargeForced: dischargeForced)
     let data = p["BatteryData"] as? [String: Any] ?? [:]
