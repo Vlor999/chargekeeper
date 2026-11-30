@@ -1,396 +1,688 @@
-// Logic self-check. Run: make check
 import Foundation
+
+let c = Config()
+let cal: Calendar = { var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!; return utc }()
 
 func tick(_ c: Config, _ r: inout Runtime, _ pct: Int, ac: Bool = true, temp: Double? = nil, at t: TimeInterval = 0) -> Action {
     decide(c, &r, Inputs(percent: pct, adapter: ac, temperature: temp, now: Date(timeIntervalSince1970: t)))
 }
 
-var c = Config()
-var r = Runtime()
-
-// Limit: above limit holds at current level, below charges.
-c.limit = 50
-assert(tick(c, &r, 80) == .hold(at: 80) && r.state == .pause)
-r = Runtime(); c.limit = 60
-assert(tick(c, &r, 17) == .charge(to: 60) && r.state == .charging)
-assert(tick(c, &r, 60) == .hold(at: 60))
-
-// Discharge: down to limit then auto-off.
-r = Runtime(); c.limit = 80; r.discharge = true
-assert(tick(c, &r, 90) == .discharge && r.state == .discharging)
-assert(tick(c, &r, 80) == .hold(at: 80) && !r.discharge)
-
-// Auto discharge: drains without the manual toggle, then holds.
-r = Runtime(); c.autoDischarge = true
-assert(tick(c, &r, 90) == .discharge)
-assert(tick(c, &r, 80) == .hold(at: 80))
-c.autoDischarge = false
-
-// Idle range: range 10, replug at 74 stays paused, at 62 charges to 80.
-r = Runtime(); c.idle = true; c.idleRange = 10
-_ = tick(c, &r, 80)
-_ = tick(c, &r, 74, ac: false)
-assert(tick(c, &r, 74) == .hold(at: 74) && r.state == .idle)
-_ = tick(c, &r, 62, ac: false)
-assert(tick(c, &r, 62) == .charge(to: 80))
-assert(tick(c, &r, 75) == .charge(to: 80))
-assert(tick(c, &r, 80) == .hold(at: 80))
-c.idle = false
-
-// Top-up: to 100, cleared on unplug.
-r = Runtime(); r.topUp = true
-assert(tick(c, &r, 85) == .charge(to: 100) && r.state == .topup)
-_ = tick(c, &r, 100, ac: false)
-assert(!r.topUp)
-
-// Heat protection: block immediately, re-check after 5 min, then charge at least 5 min.
-r = Runtime(); c.heatProtect = true; c.maxTemp = 35
-assert(tick(c, &r, 45, temp: 36, at: 0) == .hold(at: 45) && r.state == .heatProtect)
-assert(tick(c, &r, 45, temp: 30, at: 100) == .hold(at: 45))
-assert(tick(c, &r, 45, temp: 30, at: 300) == .charge(to: 80))
-assert(tick(c, &r, 46, temp: 40, at: 400) == .charge(to: 80))
-assert(tick(c, &r, 46, temp: 40, at: 600) == .hold(at: 46))
-c.heatProtect = false
-
-// Calibration: 100 -> 10 -> 100 -> hold 1h -> back to limit.
-r = Runtime(); r.calibration = .chargeFull
-assert(tick(c, &r, 70) == .charge(to: 100))
-_ = tick(c, &r, 100, at: 0); assert(r.calibration == .dischargeTo10)
-assert(tick(c, &r, 50, at: 10) == .discharge)
-_ = tick(c, &r, 10, at: 20); assert(r.calibration == .rechargeFull)
-_ = tick(c, &r, 100, at: 30); assert(r.calibration == .hold)
-assert(tick(c, &r, 100, at: 30 + 3599) == .hold(at: 100))
-_ = tick(c, &r, 100, at: 30 + 3600); assert(r.calibration == .returnToLimit)
-assert(tick(c, &r, 95, at: 4000) == .discharge)
-assert(tick(c, &r, 80, at: 5000) == .hold(at: 80) && r.calibration == nil && r.state == .pause)
-
-// Calibration finished: only when the rest at 100 % ends, not on a stop or another phase change.
-r = Runtime(); r.calibration = .rechargeFull
-var finished: [Bool] = []
-for (pct, t) in [(100, 0.0), (100, 3599), (100, 3600), (95, 4000), (80, 5000)] as [(Int, TimeInterval)] {
-    let from = r.calibration
-    _ = tick(c, &r, pct, at: t)
-    finished.append(calibrationFinished(from: from, to: r.calibration))
-}
-assert(finished == [false, false, true, false, false])
-assert(!calibrationFinished(from: .hold, to: nil) && !calibrationFinished(from: .returnToLimit, to: nil))
-
-// Calibration notice: first run seeds without a banner, then one banner per new result.
-let t0 = Date(timeIntervalSince1970: 1000), t1 = Date(timeIntervalSince1970: 2000)
-assert(calibrationNotice(end: t0, handled: nil) == .seed(t0))
-assert(calibrationNotice(end: nil, handled: nil) == .seed(.distantPast))
-assert(calibrationNotice(end: t0, handled: .distantPast) == .notify)
-assert(calibrationNotice(end: t0, handled: t0) == .none && calibrationNotice(end: nil, handled: t0) == .none)
-assert(calibrationNotice(end: t1, handled: t0) == .notify)
-
-// Calibration report: health is capacity over design, summary shows before→after.
-let before = BatterySnapshot(date: Date(), maxCapacity: 7100, nominalCapacity: 7344, designCapacity: 8579, cycleCount: 277, percent: 60)
-var after = before; after.maxCapacity = 7180; after.cycleCount = 278
-assert(String(format: "%.1f", before.health!) == "82.8" && String(format: "%.1f", before.nominalHealth!) == "85.6")
-assert(calibrationSummary(before: before, after: after) == "7100→7180 mAh, health 82.8→83.7 %, 278 cycles")
-assert(calibrationSummary(before: nil, after: after) == "7180 mAh, health 83.7 %, 278 cycles")
-after.designCapacity = nil
-assert(after.health == nil && calibrationSummary(before: before, after: after) == "7100→7180 mAh, 278 cycles")
-
-// Service notices: heat once per episode (a second pause after cooling is a new one), limit once per charging session, reset on unplug.
-var latch = NoticeLatch(seenLimit: 80)
-assert(serviceNotices(from: .charging, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [.heatProtect])
-assert(serviceNotices(from: .heatProtect, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [])
-assert(serviceNotices(from: .heatProtect, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
-assert(serviceNotices(from: .charging, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [.heatProtect])
-assert(serviceNotices(from: .heatProtect, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
-assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [.limitReached])
-assert(serviceNotices(from: .pause, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
-assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [])
-assert(serviceNotices(from: .charging, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [.heatProtect])
-assert(serviceNotices(from: .calibration, to: .pause, adapter: true, limit: 80, latch: &latch) == [])
-assert(serviceNotices(from: .pause, to: .discharging, adapter: false, limit: 80, latch: &latch) == [] && !latch.limit)
-assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [.limitReached])
-
-// Limit notice: only when the battery level reaches an unchanged limit; a limit change re-arms it.
-latch = NoticeLatch(seenLimit: 80)
-assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 70, latch: &latch) == [])  // lowered limit, Pause, scheduled task
-assert(serviceNotices(from: .pause, to: .charging, adapter: true, limit: 90, latch: &latch) == [])
-assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 90, latch: &latch) == [.limitReached])
-assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [])
-latch = NoticeLatch()
-assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [])  // first tick after a restart
-
-// History: events render in English with their parameters.
-let done = HistoryEntry(event: .calibrationDone, capacityBefore: 7100, capacityAfter: 7180, healthBefore: 82.76, healthAfter: 83.69, cycles: 278)
-assert(historyText(done) == "Calibration complete: 7100 → 7180 mAh, health 82.8 → 83.7 %, 278 cycles")
-assert(historyText(HistoryEntry(event: .calibrationDone)) == "Calibration complete")
-assert(historyText(HistoryEntry(event: .calibrationPhase, phase: .dischargeTo10)) == "Calibration: discharging to 10 %")
-assert(historyText(HistoryEntry(event: .taskRun, action: .setLimit, late: true, value: 60)) == "Missed task run on wake: Set charge limit (60 %)")
-assert(historyText(HistoryEntry(event: .taskRun, action: .topUp, late: false)) == "Scheduled task: Charge to 100%")
-assert(historyText(HistoryEntry(event: .heatProtect, temperature: 36.24)) == "Heat protection: charging paused at 36.2 °C")
-assert(historyText(HistoryEntry(event: .chargedPastLimit, value: 85)) == "macOS charged the battery above 85 %")
-assert(historyText(HistoryEntry(event: .limitChanged, value: 75)) == "Charge limit set to 75 %")
-
-// History: free text from an older service maps to its event, unknown text stays as is.
-assert(historyText(HistoryEntry(text: "calibration done: 7100→7180 mAh, health 82.8→83.7 %, 278 cycles")) == historyText(done))
-assert(historyText(HistoryEntry(text: "calibration done: 7180 mAh, 278 cycles")) == "Calibration complete: 7180 mAh, 278 cycles")
-assert(parsedHistory(HistoryEntry(text: "calibration: dischargeTo10")).phase == .dischargeTo10)
-assert(parsedHistory(HistoryEntry(text: "calibration: back to limit")).event == .calibrationEnded)
-assert(parsedHistory(HistoryEntry(text: "calibration started")).event == .calibrationStarted)
-let caught = parsedHistory(HistoryEntry(text: "task calibrate (caught up)"))
-assert(caught.event == .taskRun && caught.action == .calibrate && caught.late == true)
-assert(parsedHistory(HistoryEntry(text: "task skipped (missed): topUp")).event == .taskSkipped)
-assert(historyText(HistoryEntry(text: "Limit 80 %")) == "Limit 80 %")
-
-// History decoding: an event unknown to this build falls back to the text; older apps read the text only.
-struct OldEntry: Codable { var date: Date; var text: String }
-let decoded = try! JSONDecoder().decode([HistoryEntry].self, from: Data(#"[{"date":0,"text":"x","event":"future"},{"date":0,"text":"calibration stopped"}]"#.utf8))
-assert(decoded[0].event == nil && historyText(decoded[0]) == "x" && historyText(decoded[1]) == "Calibration stopped")
-var stored = done; stored.text = historyText(done)
-assert(try! JSONDecoder().decode(OldEntry.self, from: JSONEncoder().encode(stored)).text == historyText(done))
-assert(try! JSONDecoder().decode(HistoryEntry.self, from: JSONEncoder().encode(stored)) == stored)
-
-// History in French: locale numbers, and every event template has a translation.
-UserDefaults.standard.register(defaults: [languageKey: "fr"])
-assert(localizedHistory(done) == "Calibration terminée : 7100 → 7180\u{00A0}mAh, santé 82,8 → 83,7\u{00A0}%, 278 cycles")
-assert(localizedHistory(HistoryEntry(event: .calibrationPhase, phase: .dischargeTo10)) == "Calibration : décharge jusqu'à 10\u{00A0}%")
-// Decimals and dates follow the language of the text, in "system" mode too; the region is kept when the language matches.
-assert(uiLocale(language: "en", preferred: "fr-FR").language.languageCode?.identifier == "en")
-assert(uiLocale(language: "fr", preferred: "fr-CA").region?.identifier == "CA")
-assert(uiLocale(language: "en", preferred: nil).identifier == "en")
-UserDefaults.standard.register(defaults: [languageKey: "system"])
-assert(appLocale.language.languageCode?.identifier == appLanguage)
-UserDefaults.standard.register(defaults: [languageKey: "fr"])
-assert(celsius(31.24) == "31,2 °C" && celsius(nil) == "--" && watts(13.4) == "13,4 W")
-var paris = Calendar(identifier: .gregorian); paris.timeZone = TimeZone(identifier: "Europe/Paris")!
-let oct30 = paris.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 21, minute: 5))!
-assert(dateTime(oct30).contains("oct.") && dateTime(oct30).contains("2026") && !dateTime(oct30).contains("PM"), dateTime(oct30))
-assert(approxDuration(1500) == "~25 min" && approxDuration(3900) == "~1 h 05 min")
-assert(tr("%@ to %@ %%", approxDuration(1500), "80") == "~25 min jusqu'à 80 %")
-assert(tr("Plug in the adapter to continue calibration") != "Plug in the adapter to continue calibration")
-// Menu and notification strings have their French text.
-assert(tr("Calibration paused") == "Calibration en pause" && tr("Calibration needs the adapter") == "Calibration en attente de l'adaptateur")
-assert(tr("%@ min left", "35") == "encore 35 min" && tr("Step %d/%d", 2, 5) == "Étape 2/5")
-assert(tr("Before: %@", "4210 mAh") == "Avant : 4210 mAh" && tr("%@ %% reached", "80") == "80 % atteint")
-assert(localizedHistory(HistoryEntry(event: .chargedPastLimit, value: 85)) == "macOS a chargé la batterie au-delà de 85\u{00A0}%")
-assert(localizedHistory(HistoryEntry(event: .chargedPastLimit)) == "macOS a chargé la batterie au-delà de la limite")
-assert(tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.")
-       == "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper maintient ce niveau sans décharger. Activez la décharge automatique pour revenir à la limite.")
-assert(tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.") == "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper la décharge jusqu'à la limite.")
-assert(tr("Apple's Charge Limit is set to %@ %% in System Settings. Set it to 100 %% to let ChargeKeeper manage charging.", "80")
-       == "La limite de recharge d'Apple est réglée à 80 % dans Réglages Système. Réglez-la sur 100 % pour laisser ChargeKeeper gérer la recharge.")
-for k in ["macOS battery settings", "Open Battery Settings",
-          "Turn off Optimized Battery Charging in System Settings > Battery: it can conflict with ChargeKeeper's limit."] { assert(tr(k) != k, k) }
-let samples = [done, HistoryEntry(event: .calibrationNeedsAdapter, phase: .hold), HistoryEntry(event: .calibrationDone), HistoryEntry(event: .calibrationStarted), HistoryEntry(event: .calibrationStopped),
-               HistoryEntry(event: .calibrationEnded), HistoryEntry(event: .limitChanged, value: 80), HistoryEntry(event: .heatProtect),
-               HistoryEntry(event: .heatProtect, temperature: 36), HistoryEntry(event: .taskSkipped, action: .calibrate),
-               HistoryEntry(event: .chargedPastLimit), HistoryEntry(event: .chargedPastLimit, value: 80)]
-    + [CalibrationPhase.chargeFull, .dischargeTo10, .rechargeFull, .hold, .returnToLimit].map { HistoryEntry(event: .calibrationPhase, phase: $0) }
-    + TaskAction.allCases.flatMap { a in [false, true].map { HistoryEntry(event: .taskRun, action: a, late: $0, value: 60) } }
-var templates: Set<String> = []
-for e in samples { _ = historyText(e, { templates.insert($0); return englishTemplate($0, $1) }) }
-// Banners and notification settings (App.swift).
-templates.formUnion(["Heat protection", "Charge limit reached", "Calibration complete", "Heat protection paused charging", "Notifications",
-                     "Shown only while ChargeKeeper is running. Allow ChargeKeeper in System Settings > Notifications.",
-                     "Charging paused: battery at %@ °C (max %@ °C).", "Battery at %@ %%. Charging paused at the limit.",
-                     "Capacity: %@ → %@ mAh", "Health: %@ → %@ %%", "Finished %@"])
-for k in templates { assert(french[k] != nil, "no French for \(k)") }
-
-// Time to target: from the current and the capacity; nil when reached, idle, going the wrong way or over 24 h.
-assert(timeToTarget(percent: 60, target: 80, capacity: 5000, amperage: 2000, watts: 0) == 1800)
-assert(timeToTarget(percent: 90, target: 80, capacity: 5000, amperage: -1000, watts: 0) == 1800)
-assert(timeToTarget(percent: 60, target: 80, capacity: 5000, amperage: nil, watts: 22.8) == 1800)  // 2000 mA at 11.4 V
-assert(timeToTarget(percent: 80, target: 80, capacity: 5000, amperage: 2000, watts: 0) == nil)
-assert(timeToTarget(percent: 60, target: 80, capacity: 5000, amperage: 20, watts: 0) == nil)
-assert(timeToTarget(percent: 60, target: 80, capacity: 5000, amperage: -2000, watts: 0) == nil)
-assert(timeToTarget(percent: 60, target: 80, capacity: nil, amperage: 2000, watts: 0) == nil)
-assert(timeToTarget(percent: 10, target: 100, capacity: 5000, amperage: 60, watts: 0) == nil)
-assert(timeToTarget(percent: 79, target: 80, capacity: 1000, amperage: 5000, watts: 0) == 60)
-
-// Calibration progress: 5 steps in order, a target per phase except the timed rest, rest time left.
-assert(calibrationStep(.chargeFull) == (1, 5) && calibrationStep(.dischargeTo10) == (2, 5) && calibrationStep(.returnToLimit) == (5, 5))
-assert(calibrationTarget(.dischargeTo10, limit: 80) == 10 && calibrationTarget(.returnToLimit, limit: 80) == 80 && calibrationTarget(.hold, limit: 80) == nil)
-assert(holdRemaining(phaseStart: Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 1500)) == 2100)
-assert(holdRemaining(phaseStart: Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 5000)) == 0)
-
-// Adapter needed: charging and rest phases only.
-assert(calibrationNeedsAdapter(.hold) && !calibrationNeedsAdapter(.dischargeTo10) && !calibrationNeedsAdapter(nil))
-
-// Adapter notice: once per wait, also on the first tick after a service restart; same wait across rest -> recharge;
-// at most one per 10 min across short unplugs; one reminder after 1 h of waiting.
 func at(_ t: TimeInterval) -> Date { Date(timeIntervalSince1970: t) }
-var an = AdapterNoticeState()
-assert(adapterNotice(phase: .hold, adapter: false, now: at(0), &an) == .first)  // fresh state = restart while unplugged
-assert(adapterNotice(phase: .hold, adapter: false, now: at(5), &an) == .none)
-assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(10), &an) == .none)
-assert(adapterNotice(phase: .rechargeFull, adapter: true, now: at(60), &an) == .none)
-assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(120), &an) == .none)  // within 10 min
-assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(3000), &an) == .none)
-assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(3720), &an) == .reminder)
-assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(9000), &an) == .none)
-assert(adapterNotice(phase: .rechargeFull, adapter: true, now: at(9100), &an) == .none)
-assert(adapterNotice(phase: .chargeFull, adapter: false, now: at(9200), &an) == .first)
-assert(adapterNotice(phase: .dischargeTo10, adapter: false, now: at(20000), &an) == .none)
-assert(adapterNotice(phase: nil, adapter: false, now: at(30000), &an) == .none)
 
-// Calibration rest: only counts on the adapter. Unplugged at 100 % it restarts on replug; below 100 % it recharges first.
-r = Runtime(); r.calibration = .hold; r.phaseStart = Date(timeIntervalSince1970: 0)
-assert(tick(c, &r, 100, at: 1800) == .hold(at: 100))
-_ = tick(c, &r, 100, ac: false, at: 3000)
-_ = tick(c, &r, 100, ac: false, at: 4000); assert(r.calibration == .hold)
-assert(!calibrationFinished(from: .hold, to: r.calibration))
-_ = tick(c, &r, 100, at: 7000); assert(r.calibration == .hold)
-_ = tick(c, &r, 100, at: 10500); assert(r.calibration == .hold)
-_ = tick(c, &r, 100, at: 10700); assert(r.calibration == .returnToLimit)
-r = Runtime(); r.calibration = .hold; r.phaseStart = Date(timeIntervalSince1970: 0)
-assert(tick(c, &r, 99, ac: false, at: 3700) == .charge(to: 100) && r.calibration == .rechargeFull)
-assert(tick(c, &r, 99, at: 3800) == .charge(to: 100))
-_ = tick(c, &r, 100, at: 3900); assert(r.calibration == .hold)
-_ = tick(c, &r, 100, at: 7400); assert(r.calibration == .hold)
-_ = tick(c, &r, 100, at: 7500); assert(r.calibration == .returnToLimit)
-
-// Calibration rest reloaded without a start (unplugged before a restart): the hour starts on the adapter.
-r = Runtime(); r.calibration = .hold
-_ = tick(c, &r, 100, at: 1000); assert(r.calibration == .hold && r.phaseStart == Date(timeIntervalSince1970: 1000))
-_ = tick(c, &r, 100, at: 4500); assert(r.calibration == .hold)
-_ = tick(c, &r, 100, at: 4700); assert(r.calibration == .returnToLimit)
-
-// macOS charging past the limit: one episode from 5 points above the held level while the battery charges, kept until the
-// level is back, ended by unplugging or a mode that charges on purpose.
-var since: Date? = nil
-func past(_ a: Action, _ pct: Int, _ st: ChargeState = .pause, settled: Bool = true, inControl: Bool = true, ac: Bool = true, mA: Int? = 900, at s: Double = 0) -> Bool {
-    nil != pastLimitEpisode(a, state: st, settled: settled, inControl: inControl, adapter: ac, limit: 80, percent: pct, amperage: mA, watts: 0, since: &since,
-                     now: Date(timeIntervalSince1970: s))
-}
-assert(!past(.hold(at: 80), 84) && since == nil)  // native limit rounding 81 → 85
-assert(!past(.hold(at: 80), 85, mA: 0) && since == nil)  // above, not charging
-assert(past(.hold(at: 80), 85, at: 10) && since == Date(timeIntervalSince1970: 10))
-assert(!past(.hold(at: 80), 99, at: 20) && !past(.hold(at: 80), 100, mA: 0, at: 30) && since == Date(timeIntervalSince1970: 10))
-assert(!past(.hold(at: 80), 80) && since == nil)
-// The event carries the held level, above the limit when the hold started above it.
-assert(pastLimitEpisode(.hold(at: 90), state: .pause, settled: true, inControl: true, adapter: true, limit: 80, percent: 95, amperage: 900,
-                        watts: 0, since: &since, now: Date()) == 90)
-since = nil
-assert(past(.hold(at: 80), 90) && !past(.hold(at: 80), 92, ac: false) && since == nil)
-assert(!past(.charge(to: 100), 95, .topup) && !past(.hold(at: 100), 100, .calibration) && since == nil)
-assert(!past(.hold(at: 60), 70, .heatProtect) && since == nil)
-// Draining toward the limit while macOS charges; the current comes from the watts when the service does not report it.
-assert(80 == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: 10,
-                        since: &since, now: Date()))
-since = nil
-assert(nil == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: -10,
-                         since: &since, now: Date()))
-// The service's own discharge or hold has no effect (no discharge key, failed SMC write): the charge is not blamed on macOS.
-assert(!past(.discharge, 90, .discharging, inControl: false) && !past(.hold(at: 70), 80, inControl: false) && since == nil)
-// Tick that changes mode: charging at 78 % (+2000 mA, read before the new action applies), limit lowered to 70 with automatic
-// discharge. No episode on that tick; on the next one the discharge has taken over.
-since = nil
-var pc = Config(); pc.limit = 80; pc.autoDischarge = true
-var pr = Runtime()
-assert(tick(pc, &pr, 78) == .charge(to: 80) && pr.state == .charging)
-pc.limit = 70
-let pa = tick(pc, &pr, 78)
-assert(pa == .discharge && pr.state == .discharging)
-assert(nil == pastLimitEpisode(pa, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78, amperage: 2000, watts: 0, since: &since, now: Date()))
-assert(nil == pastLimitEpisode(pa, state: pr.state, settled: true, inControl: true, adapter: true, limit: 70, percent: 78, amperage: -2000, watts: 0, since: &since, now: Date()))
-assert(since == nil)
-// Same with dischargeTo(70): the service sets the limit and the discharge flag.
-pc.autoDischarge = false; pc.limit = 80; pr = Runtime()
-_ = tick(pc, &pr, 78)
-pc.limit = 70; pr.discharge = true
-assert(tick(pc, &pr, 78) == .discharge)
-assert(nil == pastLimitEpisode(.discharge, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78, amperage: 2000, watts: 0, since: &since, now: Date()))
-
-// Apple Charge Limit from System Settings: only an enabled limit in 50...99 counts; a failed read (-1) or 100 is no cap.
-assert(userChargeLimit(enabled: 1, limit: 80) == 80 && userChargeLimit(enabled: 0, limit: 80) == nil)
-assert(userChargeLimit(enabled: 1, limit: 100) == nil && userChargeLimit(enabled: -1, limit: 80) == nil)
-assert(userChargeLimit(enabled: 1, limit: -1) == nil && userChargeLimit(enabled: 1, limit: 0) == nil && userChargeLimit(enabled: 1, limit: 49) == nil)
-
-// LED.
-c.led = .indicate; r = Runtime(); r.state = .pause
-assert(ledColor(c, r, adapter: true, percent: 80) == .green)
-r.state = .discharging; c.ledBlinkDischarge = true
-assert(ledColor(c, r, adapter: true, percent: 90) == .orangeBlink)
-
-// Schedule: monthly on the 31st skips 30-day months; weekdays skip weekends.
-var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
 func d(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
-var t = ScheduledTask(action: .calibrate, repeatRule: .monthly, start: d("2026-01-31T09:00:00Z"))
-assert(lastOccurrence(t, after: d("2026-04-01T00:00:00Z"), upTo: d("2026-04-30T23:00:00Z"), calendar: cal) == nil)
-assert(lastOccurrence(t, after: d("2026-05-01T00:00:00Z"), upTo: d("2026-05-31T10:00:00Z"), calendar: cal) == d("2026-05-31T09:00:00Z"))
-t.repeatRule = .weekdays; t.start = d("2026-10-23T09:00:00Z")  // Friday
-assert(lastOccurrence(t, after: d("2026-10-23T10:00:00Z"), upTo: d("2026-10-25T23:00:00Z"), calendar: cal) == nil)
-assert(lastOccurrence(t, after: d("2026-10-23T10:00:00Z"), upTo: d("2026-10-26T09:30:00Z"), calendar: cal) == d("2026-10-26T09:00:00Z"))
-t.repeatRule = .never
-assert(lastOccurrence(t, after: d("2026-10-01T00:00:00Z"), upTo: d("2026-10-24T00:00:00Z"), calendar: cal) == d("2026-10-23T09:00:00Z"))
 
-// Power flow: the MacBook gets the load minus the ports, unless the ports exceed the load.
-assert(macWatts(system: 27, ports: [1, 13]) == 13)
-assert(macWatts(system: 10, ports: [13]) == 10)
+func useLanguage(_ code: String) { UserDefaults.standard.register(defaults: [languageKey: code]) }
 
-// Component power history: points older than the window before the newest are dropped, the newest is kept.
-let pw = SoCPower(cpuWatts: 1, gpuWatts: 0, aneWatts: 0)
-var pwHistory = [0.0, 100, 200].map { SoCPowerPoint(date: Date(timeIntervalSince1970: $0), power: pw) }
-pwHistory = appendPowerPoint(pwHistory, SoCPowerPoint(date: Date(timeIntervalSince1970: 300), power: pw), window: 250)
-assert(pwHistory.map(\.date.timeIntervalSince1970) == [100, 200, 300])
-// Current value: the newest point while it is recent enough, nothing once it is stale or without points.
-// A point without an interval (older service) counts as 5 s; one with an interval is current for two of its own intervals.
-assert(currentPower(pwHistory, now: Date(timeIntervalSince1970: 310)) == pw)
-assert(currentPower(pwHistory, now: Date(timeIntervalSince1970: 311)) == nil && currentPower([], now: Date()) == nil)
-let pw30 = [SoCPowerPoint(date: Date(timeIntervalSince1970: 300), power: pw, interval: 30)]
-assert(currentPower(pw30, now: Date(timeIntervalSince1970: 360)) == pw && currentPower(pw30, now: Date(timeIntervalSince1970: 361)) == nil)
-// Curve segments: a gap longer than two intervals starts a new one, a gap at the limit does not.
-let pwGaps = [0.0, 5, 10, 60, 65, 75].map { SoCPowerPoint(date: Date(timeIntervalSince1970: $0), power: pw) }
-assert(powerSegments(pwGaps) == [0, 0, 0, 1, 1, 1] && powerSegments([]).isEmpty)
-// Interval change: the points before keep their spacing, the restart gap (old interval + two new ones + 5 s slack)
-// does not split, a longer one does, and a real gap at 1 s still splits.
-let pwPoints = { (pts: [(Double, Double)]) in pts.map { SoCPowerPoint(date: Date(timeIntervalSince1970: $0.0), power: pw, interval: $0.1) } }
-let pwSplit = { (old: Double, new: Double, gap: Double) in powerSegments(pwPoints([(0, old), (old, old), (old + gap, new), (old + gap + new, new)])) }
-assert(pwSplit(1, 5, 11.55) == [0, 0, 0, 0] && pwSplit(1, 5, 16) == [0, 0, 0, 0] && pwSplit(1, 5, 16.01) == [0, 0, 1, 1])
-assert(pwSplit(5, 1, 12) == [0, 0, 0, 0] && pwSplit(5, 1, 12.01) == [0, 0, 1, 1])
-assert(pwSplit(1, 30, 66) == [0, 0, 0, 0] && pwSplit(1, 30, 66.01) == [0, 0, 1, 1])
-assert(pwSplit(30, 1, 60) == [0, 0, 0, 0] && pwSplit(30, 1, 60.01) == [0, 0, 1, 1])
-assert(powerSegments(pwPoints([(0, 30), (30, 30), (60, 30), (61.5, 1), (62.5, 1), (63.5, 1), (66, 1)])) == [0, 0, 0, 0, 0, 0, 1])
-
-// App refresh: the power interval when shorter than 2 s, else 2 s; off keeps 2 s.
-assert(PowerInterval.allCases.map(appRefreshInterval) == [2, 1, 2, 2, 2, 2])
-
-// powermetrics arguments: one fixed `-i` per interval in ms, none when off; the rest never changes.
-assert(powermetricsArguments(.off) == nil)
-assert(powermetricsArguments(.s1) == ["--samplers", "cpu_power,gpu_power", "-i", "1000", "-f", "plist"])
-for i in PowerInterval.allCases where i != .off {
-    var a = powermetricsArguments(i)!
-    assert(a[3] == String(i.rawValue * 1000), "\(i)")
-    a[3] = "5000"
-    assert(a == powermetricsArguments(.s5)!)
+func withPreferredLanguage(_ preferred: String, _ check: () -> Void) {
+    let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+    UserDefaults.standard.setVolatileDomain(arguments.merging(["AppleLanguages": [preferred]]) { $1 }, forName: UserDefaults.argumentDomain)
+    defer { UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
+    check()
 }
-// Power interval setting: 5 s by default and when a config lacks it (older service or state); any value outside the
-// list fails the decode, so the socket cannot carry it.
-var pwConfig = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
-assert(Config().powerInterval == .s5 && pwConfig["powerInterval"] as? Int == 5)
-pwConfig["powerInterval"] = nil
-assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: pwConfig)).powerInterval == .s5)
-pwConfig["powerInterval"] = 1
-assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: pwConfig)).powerInterval == .s1)
-pwConfig["powerInterval"] = 0
-assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: pwConfig)).powerInterval == .off)
-pwConfig["powerInterval"] = 3
-assert((try? JSONDecoder().decode(Command.self, from: JSONSerialization.data(withJSONObject: ["setConfig": ["_0": pwConfig]]))) == nil)
-pwConfig["powerInterval"] = 2
-if case .setConfig(let c)? = try? JSONDecoder().decode(Command.self, from: JSONSerialization.data(withJSONObject: ["setConfig": ["_0": pwConfig]])) {
-    assert(c.powerInterval == .s2)
-} else { assert(false) }
-// Reply: only the points of the window before now, so a stopped powermetrics leaves no stale history.
-assert(recentPowerPoints(pwHistory, now: Date(timeIntervalSince1970: 420), window: 250).map(\.date.timeIntervalSince1970) == [200, 300])
-assert(recentPowerPoints(pwHistory, now: Date(timeIntervalSince1970: 1000), window: 250).isEmpty)
 
-// powermetrics stream: NUL-terminated samples are taken off, the partial tail stays, an oversized tail is dropped.
-var pmBuffer = Data("a\0\0b\0par".utf8)
-let pmTaken = takePlistSamples(&pmBuffer, maxBytes: 10)
-assert(pmTaken.samples == [Data("a".utf8), Data("b".utf8)] && !pmTaken.dropped && pmBuffer == Data("par".utf8))
-pmBuffer.append(Data("tial sample".utf8))
-let pmOversized = takePlistSamples(&pmBuffer, maxBytes: 10)
-assert(pmOversized.samples.isEmpty && pmOversized.dropped && pmBuffer.isEmpty)
+let calibrationDoneEntry = HistoryEntry(event: .calibrationDone, capacityBeforeMAh: 7100, capacityAfterMAh: 7180, healthBeforePercent: 82.76, healthAfterPercent: 83.69, cycles: 278)
 
-// powermetrics sample, trimmed from a real one (M4 Pro): mJ over elapsed_ns to W, GPU energy from processor.
+let pw = SoCPower(cpuWatts: 1, gpuWatts: 0, aneWatts: 0)
+let pwHistory = [100.0, 200, 300].map { SoCPowerPoint(date: at($0), averagePower: pw) }
+
+func pastLimitEpisodeStarts(_ a: Action, _ pct: Int, _ st: ChargeState = .pause, settled: Bool = true, serviceInControl: Bool = true, ac: Bool = true,
+                            mA: Int? = 900, at s: Double = 0, since: inout Date?) -> Bool {
+    nil != pastLimitEpisode(a, state: st, settled: settled, inControl: serviceInControl, adapter: ac, limit: c.limit, percent: pct, amperage: mA, watts: 0,
+                            since: &since, now: at(s))
+}
+
+func hp(_ s: String, _ m: Int = 4200, cycles: Int? = 100, calibration: Bool = false) -> HealthSample {
+    HealthSample(date: d(s), fullChargeCapacityMAh: m, nominalCapacityMAh: m + 100, designCapacityMAh: 4800, cycleCount: cycles, fromCalibration: calibration)
+}
+
+func aboveLimitHoldsBelowLimitCharges() {
+    var c = Config(); c.limit = 50
+    var r = Runtime()
+    assert(tick(c, &r, 80) == .hold(at: 80) && r.state == .pause)
+    r = Runtime(); c.limit = 60
+    assert(tick(c, &r, 17) == .charge(to: 60) && r.state == .charging)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+}
+
+func manualDischargeStopsAtLimit() {
+    var r = Runtime(); r.discharge = true
+    assert(tick(c, &r, 90) == .discharge && r.state == .discharging)
+    assert(tick(c, &r, 80) == .hold(at: 80) && !r.discharge)
+}
+
+func drainAboveLimitOnAdapterDrainsThenHolds() {
+    var c = Config(); c.drainAboveLimitOnAdapter = true
+    var r = Runtime()
+    assert(tick(c, &r, 90) == .discharge)
+    assert(tick(c, &r, 80) == .hold(at: 80))
+}
+
+func idleRangeKeepsPauseUntilBelowRange() {
+    var c = Config(); c.idle = true; c.idleRange = 10
+    var r = Runtime()
+    _ = tick(c, &r, 80)
+    _ = tick(c, &r, 74, ac: false)
+    assert(tick(c, &r, 74) == .hold(at: 74) && r.state == .idle)
+    _ = tick(c, &r, 62, ac: false)
+    assert(tick(c, &r, 62) == .charge(to: 80))
+    assert(tick(c, &r, 75) == .charge(to: 80))
+    assert(tick(c, &r, 80) == .hold(at: 80))
+}
+
+func topUpChargesTo100AndClearsOnUnplug() {
+    var r = Runtime(); r.topUp = true
+    assert(tick(c, &r, 85) == .charge(to: 100) && r.state == .topup)
+    _ = tick(c, &r, 100, ac: false)
+    assert(!r.topUp)
+}
+
+func heatProtectBlocksThenRechecksAfterHeatWindow() {
+    var c = Config(); c.heatProtect = true; c.maxTemp = 35
+    var r = Runtime()
+    assert(tick(c, &r, 45, temp: 36, at: 0) == .hold(at: 45) && r.state == .heatProtect)
+    assert(tick(c, &r, 45, temp: 30, at: heatProtectHysteresis - 200) == .hold(at: 45))
+    assert(tick(c, &r, 45, temp: 30, at: heatProtectHysteresis) == .charge(to: 80))
+    assert(tick(c, &r, 46, temp: 40, at: heatProtectHysteresis + 100) == .charge(to: 80), "charges at least one heat window")
+    assert(tick(c, &r, 46, temp: 40, at: 2 * heatProtectHysteresis) == .hold(at: 46))
+}
+
+func calibrationRunsFullCycle() {
+    var r = Runtime(); r.calibration = .chargeFull
+    assert(tick(c, &r, 70) == .charge(to: 100))
+    _ = tick(c, &r, 100, at: 0); assert(r.calibration == .dischargeTo10)
+    assert(tick(c, &r, 50, at: 10) == .discharge)
+    _ = tick(c, &r, 10, at: 20); assert(r.calibration == .rechargeFull)
+    let holdStart: TimeInterval = 30
+    _ = tick(c, &r, 100, at: holdStart); assert(r.calibration == .hold)
+    assert(tick(c, &r, 100, at: holdStart + calibrationRestDuration - 1) == .hold(at: 100))
+    _ = tick(c, &r, 100, at: holdStart + calibrationRestDuration); assert(r.calibration == .returnToLimit)
+    assert(tick(c, &r, 95, at: 4000) == .discharge)
+    assert(tick(c, &r, 80, at: 5000) == .hold(at: 80) && r.calibration == nil && r.state == .pause)
+}
+
+func calibrationFinishedOnlyWhenRestEnds() {
+    var r = Runtime(); r.calibration = .rechargeFull
+    var finished: [Bool] = []
+    for (pct, t) in [(100, 0.0), (100, calibrationRestDuration - 1), (100, calibrationRestDuration), (95, 4000), (80, 5000)] as [(Int, TimeInterval)] {
+        let from = r.calibration
+        _ = tick(c, &r, pct, at: t)
+        finished.append(calibrationFinished(from: from, to: r.calibration))
+    }
+    assert(finished == [false, false, true, false, false])
+    assert(!calibrationFinished(from: .hold, to: nil) && !calibrationFinished(from: .returnToLimit, to: nil))
+}
+
+func calibrationNoticeSeedsThenNotifiesOncePerResult() {
+    let t0 = at(1000), t1 = at(2000)
+    assert(calibrationNotice(end: t0, handled: nil) == .rememberWithoutBanner(t0))
+    assert(calibrationNotice(end: nil, handled: nil) == .rememberWithoutBanner(.distantPast))
+    assert(calibrationNotice(end: t0, handled: .distantPast) == .notify)
+    assert(calibrationNotice(end: t0, handled: t0) == .none && calibrationNotice(end: nil, handled: t0) == .none)
+    assert(calibrationNotice(end: t1, handled: t0) == .notify)
+}
+
+func calibrationSummaryShowsBeforeAfterHealth() {
+    let before = BatterySnapshot(date: Date(), fullChargeCapacityMAh: 7100, nominalCapacityMAh: 7344, designCapacityMAh: 8579, cycleCount: 277, percent: 60)
+    var after = before; after.fullChargeCapacityMAh = 7180; after.cycleCount = 278
+    assert(String(format: "%.1f", before.healthPercent!) == "82.8" && String(format: "%.1f", before.nominalHealthPercent!) == "85.6")
+    assert(calibrationSummary(before: before, after: after) == "7100→7180 mAh, health 82.8→83.7 %, 278 cycles")
+    assert(calibrationSummary(before: nil, after: after) == "7180 mAh, health 83.7 %, 278 cycles")
+    after.designCapacityMAh = nil
+    assert(after.healthPercent == nil && calibrationSummary(before: before, after: after) == "7100→7180 mAh, 278 cycles")
+}
+
+func heatNoticeOncePerEpisode() {
+    var latch = NoticeLatch(previousLimit: 80)
+    assert(serviceNotices(from: .charging, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [.heatProtect])
+    assert(serviceNotices(from: .heatProtect, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [])
+    assert(serviceNotices(from: .heatProtect, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
+    assert(serviceNotices(from: .charging, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [.heatProtect], "pause after cooling is a new episode")
+    assert(serviceNotices(from: .heatProtect, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
+}
+
+func heatNoticeStillSentAfterLimitNotice() {
+    var latch = NoticeLatch(limitNoticeSent: true, previousLimit: 80)
+    assert(serviceNotices(from: .charging, to: .heatProtect, adapter: true, limit: 80, latch: &latch) == [.heatProtect])
+}
+
+func limitNoticeOncePerChargingSession() {
+    var latch = NoticeLatch(previousLimit: 80)
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [.limitReached])
+    assert(serviceNotices(from: .pause, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [])
+    assert(serviceNotices(from: .calibration, to: .pause, adapter: true, limit: 80, latch: &latch) == [])
+}
+
+func unplugResetsLimitNotice() {
+    var latch = NoticeLatch(limitNoticeSent: true, previousLimit: 80)
+    assert(serviceNotices(from: .pause, to: .discharging, adapter: false, limit: 80, latch: &latch) == [] && !latch.limitNoticeSent)
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [.limitReached])
+}
+
+func limitChangeRearmsLimitNotice() {
+    let seenLimit = 80, loweredLimit = 70, raisedLimit = 90
+    var latch = NoticeLatch(previousLimit: seenLimit)
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: loweredLimit, latch: &latch) == [], "pause from a lowered limit")
+    assert(serviceNotices(from: .pause, to: .charging, adapter: true, limit: raisedLimit, latch: &latch) == [])
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: raisedLimit, latch: &latch) == [.limitReached])
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: seenLimit, latch: &latch) == [])
+}
+
+func firstTickAfterRestartGivesNoLimitNotice() {
+    var latch = NoticeLatch()
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [])
+}
+
+func historyEventsRenderInEnglish() {
+    assert(historyText(calibrationDoneEntry) == "Calibration complete: 7100 → 7180 mAh, health 82.8 → 83.7 %, 278 cycles")
+    assert(historyText(HistoryEntry(event: .calibrationDone)) == "Calibration complete")
+    assert(historyText(HistoryEntry(event: .calibrationPhase, phase: .dischargeTo10)) == "Calibration: discharging to 10 %")
+    assert(historyText(HistoryEntry(event: .taskRun, action: .setLimit, caughtUpOnWake: true, percent: 60)) == "Missed task run on wake: Set charge limit (60 %)")
+    assert(historyText(HistoryEntry(event: .taskRun, action: .topUp, caughtUpOnWake: false)) == "Scheduled task: Charge to 100%")
+    assert(historyText(HistoryEntry(event: .heatProtect, temperature: 36.24)) == "Heat protection: charging paused at 36.2 °C")
+    assert(historyText(HistoryEntry(event: .chargedPastLimit, percent: 85)) == "macOS charged the battery above 85 %")
+    assert(historyText(HistoryEntry(event: .limitChanged, percent: 75)) == "Charge limit set to 75 %")
+}
+
+func legacyHistoryTextMapsToEvents() {
+    assert(historyText(HistoryEntry(text: "calibration done: 7100→7180 mAh, health 82.8→83.7 %, 278 cycles")) == historyText(calibrationDoneEntry))
+    assert(historyText(HistoryEntry(text: "calibration done: 7180 mAh, 278 cycles")) == "Calibration complete: 7180 mAh, 278 cycles")
+    assert(parsedLegacyHistory(HistoryEntry(text: "calibration: dischargeTo10")).phase == .dischargeTo10)
+    assert(parsedLegacyHistory(HistoryEntry(text: "calibration: back to limit")).event == .calibrationEnded)
+    assert(parsedLegacyHistory(HistoryEntry(text: "calibration started")).event == .calibrationStarted)
+    let caught = parsedLegacyHistory(HistoryEntry(text: "task calibrate (caught up)"))
+    assert(caught.event == .taskRun && caught.action == .calibrate && caught.caughtUpOnWake == true)
+    assert(parsedLegacyHistory(HistoryEntry(text: "task skipped (missed): topUp")).event == .taskSkipped)
+    assert(historyText(HistoryEntry(text: "Limit 80 %")) == "Limit 80 %", "unknown text stays as is")
+}
+
+func unknownHistoryEventFallsBackToText() {
+    let decoded = try! JSONDecoder().decode([HistoryEntry].self, from: Data(#"[{"date":0,"text":"x","event":"future"},{"date":0,"text":"calibration stopped"}]"#.utf8))
+    assert(decoded[0].event == nil && historyText(decoded[0]) == "x" && historyText(decoded[1]) == "Calibration stopped")
+}
+
+func olderAppsReadHistoryText() {
+    struct OldEntry: Codable { var date: Date; var text: String }
+    var stored = calibrationDoneEntry; stored.text = historyText(calibrationDoneEntry)
+    assert(try! JSONDecoder().decode(OldEntry.self, from: JSONEncoder().encode(stored)).text == historyText(calibrationDoneEntry))
+    assert(try! JSONDecoder().decode(HistoryEntry.self, from: JSONEncoder().encode(stored)) == stored)
+}
+
+func historyRendersInFrench() {
+    useLanguage("fr")
+    defer { useLanguage("system") }
+    assert(localizedHistory(calibrationDoneEntry) == "Calibration terminée : 7100 → 7180\u{00A0}mAh, santé 82,8 → 83,7\u{00A0}%, 278 cycles")
+    assert(localizedHistory(HistoryEntry(event: .calibrationPhase, phase: .dischargeTo10)) == "Calibration : décharge jusqu'à 10\u{00A0}%")
+}
+
+func localeFollowsTextLanguageKeepsRegion() {
+    assert(uiLocale(language: "en", preferred: "fr-FR").language.languageCode?.identifier == "en")
+    assert(uiLocale(language: "fr", preferred: "fr-CA").region?.identifier == "CA")
+    assert(uiLocale(language: "en", preferred: nil).identifier == "en")
+    useLanguage("system")
+    assert(appLocale.language.languageCode?.identifier == appLanguage)
+}
+
+func numbersDatesAndDurationsFollowFrench() {
+    useLanguage("fr")
+    defer { useLanguage("system") }
+    assert(celsius(31.24) == "31,2 °C" && celsius(nil) == "--" && watts(13.4) == "13,4 W")
+    var paris = Calendar(identifier: .gregorian); paris.timeZone = TimeZone(identifier: "Europe/Paris")!
+    let oct30 = paris.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 21, minute: 5))!
+    assert(dateTime(oct30).contains("oct.") && dateTime(oct30).contains("2026") && !dateTime(oct30).contains("PM"), dateTime(oct30))
+    assert(approxDuration(1500) == "~25 min" && approxDuration(3900) == "~1 h 05 min")
+    assert(tr("%@ to %@ %%", approxDuration(1500), "80") == "~25 min jusqu'à 80 %")
+}
+
+func numberUsesTheLanguageDecimalSeparatorWithoutGrouping() {
+    defer { useLanguage("system") }
+    useLanguage("en")
+    withPreferredLanguage("en-US") { assert(number(82.8, decimals: 1) == "82.8" && number(7180) == "7180") }
+    useLanguage("fr")
+    withPreferredLanguage("fr-FR") { assert(number(82.8, decimals: 1) == "82,8" && number(7180) == "7180") }
+}
+
+func celsiusShowsOneDecimalOrDashesWhenUnknown() {
+    defer { useLanguage("system") }
+    useLanguage("en")
+    withPreferredLanguage("en-US") { assert(celsius(31.24) == "31.2 °C" && celsius(nil) == "--") }
+    useLanguage("fr")
+    withPreferredLanguage("fr-FR") { assert(celsius(31.24) == "31,2 °C" && celsius(nil) == "--") }
+}
+
+func wattsShowOneDecimal() {
+    defer { useLanguage("system") }
+    useLanguage("en")
+    withPreferredLanguage("en-US") { assert(watts(13.3) == "13.3 W") }
+    useLanguage("fr")
+    withPreferredLanguage("fr-FR") { assert(watts(13.3) == "13,3 W") }
+}
+
+func dateTimeShowsAbbreviatedDateAndShortTime() {
+    defer { useLanguage("system") }
+    var local = Calendar(identifier: .gregorian); local.timeZone = .current
+    let oct30 = local.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 9, minute: 41))!
+    useLanguage("en")
+    withPreferredLanguage("en-US") { assert(dateTime(oct30) == "Oct 30, 2026 at 9:41\u{202F}AM", dateTime(oct30)) }
+    useLanguage("fr")
+    withPreferredLanguage("fr-FR") { assert(dateTime(oct30) == "30 oct. 2026 à 9:41", dateTime(oct30)) }
+}
+
+func approxDurationRoundsToMinutesThenHoursAndMinutes() {
+    defer { useLanguage("system") }
+    useLanguage("en")
+    assert(approxDuration(1500) == "~25 min" && approxDuration(1530) == "~26 min" && approxDuration(20) == "~1 min" && approxDuration(3900) == "~1 h 05 min")
+    useLanguage("fr")
+    assert(approxDuration(1500) == "~25 min" && approxDuration(1530) == "~26 min" && approxDuration(20) == "~1 min" && approxDuration(3900) == "~1 h 05 min")
+}
+
+func menuAndNotificationStringsAreTranslated() {
+    useLanguage("fr")
+    defer { useLanguage("system") }
+    assert(tr("Plug in the adapter to continue calibration") != "Plug in the adapter to continue calibration")
+    assert(tr("Calibration paused") == "Calibration en pause" && tr("Calibration needs the adapter") == "Calibration en attente de l'adaptateur")
+    assert(tr("%@ min left", "35") == "encore 35 min" && tr("Step %d/%d", 2, 5) == "Étape 2/5")
+    assert(tr("Before: %@", "4210 mAh") == "Avant : 4210 mAh" && tr("%@ %% reached", "80") == "80 % atteint")
+    assert(localizedHistory(HistoryEntry(event: .chargedPastLimit, percent: 85)) == "macOS a chargé la batterie au-delà de 85\u{00A0}%")
+    assert(localizedHistory(HistoryEntry(event: .chargedPastLimit)) == "macOS a chargé la batterie au-delà de la limite")
+    assert(tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.")
+           == "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper maintient ce niveau sans décharger. Activez la décharge automatique pour revenir à la limite.")
+    assert(tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.") == "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper la décharge jusqu'à la limite.")
+    assert(tr("Apple's Charge Limit is set to %@ %% in System Settings. Set it to 100 %% to let ChargeKeeper manage charging.", "80")
+           == "La limite de recharge d'Apple est réglée à 80 % dans Réglages Système. Réglez-la sur 100 % pour laisser ChargeKeeper gérer la recharge.")
+    for k in ["macOS battery settings", "Open Battery Settings",
+              "Turn off Optimized Battery Charging in System Settings > Battery: it can conflict with ChargeKeeper's limit."] { assert(tr(k) != k, k) }
+}
+
+func everyHistoryTemplateAndBannerHasFrench() {
+    let samples = [calibrationDoneEntry, HistoryEntry(event: .calibrationNeedsAdapter, phase: .hold), HistoryEntry(event: .calibrationDone),
+                   HistoryEntry(event: .calibrationStarted), HistoryEntry(event: .calibrationStopped),
+                   HistoryEntry(event: .calibrationEnded), HistoryEntry(event: .limitChanged, percent: 80), HistoryEntry(event: .heatProtect),
+                   HistoryEntry(event: .heatProtect, temperature: 36), HistoryEntry(event: .taskSkipped, action: .calibrate),
+                   HistoryEntry(event: .chargedPastLimit), HistoryEntry(event: .chargedPastLimit, percent: 80),
+                   HistoryEntry(event: .keepAwakeTimeUp), HistoryEntry(event: .keepAwakeLowBattery, percent: 19), HistoryEntry(event: .keepAwakeFailed)]
+        + [CalibrationPhase.chargeFull, .dischargeTo10, .rechargeFull, .hold, .returnToLimit].map { HistoryEntry(event: .calibrationPhase, phase: $0) }
+        + TaskAction.allCases.flatMap { a in [false, true].map { HistoryEntry(event: .taskRun, action: a, caughtUpOnWake: $0, percent: 60) } }
+    var templates: Set<String> = []
+    for e in samples { _ = historyText(e, { templates.insert($0); return englishTemplate($0, $1) }) }
+    let bannerAndNotificationSettingsStrings = ["Heat protection", "Charge limit reached", "Calibration complete", "Heat protection paused charging", "Notifications",
+                                                "Shown only while ChargeKeeper is running. Allow ChargeKeeper in System Settings > Notifications.",
+                                                "Charging paused: battery at %@ °C (max %@ °C).", "Battery at %@ %%. Charging paused at the limit.",
+                                                "Capacity: %@ → %@ mAh", "Health: %@ → %@ %%", "Finished %@"]
+    templates.formUnion(bannerAndNotificationSettingsStrings)
+    for k in templates { assert(french[k] != nil, "no French for \(k)") }
+}
+
+func timeToTargetFromCurrentAndCapacity() {
+    let watts2000mAAt11_4V = 22.8
+    assert(timeToTarget(percent: 30, target: 50, capacity: 5000, amperage: 2000, watts: 0) == 1800)
+    assert(timeToTarget(percent: 90, target: 80, capacity: 5000, amperage: -1000, watts: 0) == 1800)
+    assert(timeToTarget(percent: 30, target: 50, capacity: 5000, amperage: nil, watts: watts2000mAAt11_4V) == 1800)
+}
+
+func timeToTargetIsAtLeastOneMinute() {
+    assert(timeToTarget(percent: 79, target: 80, capacity: 1000, amperage: 5000, watts: 0) == 60)
+}
+
+func timeToTargetIsNilWhenReachedIdleWrongWayOrNoCapacity() {
+    assert(timeToTarget(percent: 80, target: 80, capacity: 5000, amperage: 2000, watts: 0) == nil)
+    assert(timeToTarget(percent: 60, target: 80, capacity: 5000, amperage: 20, watts: 0) == nil)
+    assert(timeToTarget(percent: 60, target: 80, capacity: 5000, amperage: -2000, watts: 0) == nil)
+    assert(timeToTarget(percent: 60, target: 80, capacity: nil, amperage: 2000, watts: 0) == nil)
+}
+
+func timeToTargetIsNilOver24Hours() {
+    assert(timeToTarget(percent: 10, target: 100, capacity: 5000, amperage: 60, watts: 0) == nil)
+}
+
+func timeToFullFromBelowTaperAddsTheTaper() {
+    assert(abs(timeToTarget(percent: 40, target: 100, capacity: 5000, amperage: 2000, watts: 0)! - 12316.2) < 1)
+}
+
+func timeToFullFromAboveTaperFollowsTheFallingCurrent() {
+    assert(abs(timeToTarget(percent: 90, target: 100, capacity: 5000, amperage: 1100, watts: 0)! - 2690.9) < 1)
+}
+
+func timeToLimitInsideTaperStopsAtTheLimit() {
+    assert(abs(timeToTarget(percent: 60, target: 80, capacity: 5000, amperage: 2000, watts: 0)! - 2379.8) < 1)
+    assert(abs(timeToTarget(percent: 40, target: 80, capacity: 5000, amperage: 2000, watts: 0)! - 4663.0) < 1)
+}
+
+func calibrationProgressReportsStepAndTarget() {
+    assert(calibrationStep(.chargeFull) == (1, 5) && calibrationStep(.dischargeTo10) == (2, 5) && calibrationStep(.returnToLimit) == (5, 5))
+    assert(calibrationTargetPercent(.dischargeTo10, limit: 80) == 10 && calibrationTargetPercent(.returnToLimit, limit: 80) == 80 && calibrationTargetPercent(.hold, limit: 80) == nil)
+}
+
+func calibrationRestReportsTimeLeft() {
+    assert(calibrationRestRemaining(phaseStart: at(0), now: at(1500)) == calibrationRestDuration - 1500)
+    assert(calibrationRestRemaining(phaseStart: at(0), now: at(calibrationRestDuration + 1400)) == 0)
+}
+
+func calibrationNeedsAdapterInChargingAndRestPhasesOnly() {
+    assert(calibrationNeedsAdapter(.hold) && !calibrationNeedsAdapter(.dischargeTo10) && !calibrationNeedsAdapter(nil))
+}
+
+func adapterNoticeOnFirstTickAfterRestart() {
+    var an = AdapterNoticeState()
+    assert(adapterNotice(phase: .hold, adapter: false, now: at(0), &an) == .first)
+}
+
+func adapterNoticeOncePerWaitAcrossRestAndRecharge() {
+    var an = AdapterNoticeState()
+    _ = adapterNotice(phase: .hold, adapter: false, now: at(0), &an)
+    assert(adapterNotice(phase: .hold, adapter: false, now: at(5), &an) == .none)
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(10), &an) == .none)
+}
+
+func adapterNoticeRateLimitedAcrossShortUnplugs() {
+    var an = AdapterNoticeState()
+    _ = adapterNotice(phase: .rechargeFull, adapter: false, now: at(0), &an)
+    assert(adapterNotice(phase: .rechargeFull, adapter: true, now: at(60), &an) == .none)
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(adapterNoticeGap - 1), &an) == .none)
+    assert(adapterNotice(phase: .rechargeFull, adapter: true, now: at(adapterNoticeGap), &an) == .none)
+    assert(adapterNotice(phase: .chargeFull, adapter: false, now: at(adapterNoticeGap + 1), &an) == .first)
+}
+
+func rateLimitedWaitStartsItsOwnReminderTimer() {
+    var an = AdapterNoticeState()
+    _ = adapterNotice(phase: .rechargeFull, adapter: false, now: at(0), &an)
+    _ = adapterNotice(phase: .rechargeFull, adapter: true, now: at(60), &an)
+    let secondUnplug: TimeInterval = 120
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(secondUnplug), &an) == .none)
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(secondUnplug + adapterReminderAfter - 1), &an) == .none)
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(secondUnplug + adapterReminderAfter), &an) == .reminder)
+}
+
+func adapterNoticeRemindsOnceAfterReminderDelay() {
+    var an = AdapterNoticeState()
+    _ = adapterNotice(phase: .rechargeFull, adapter: false, now: at(0), &an)
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(adapterReminderAfter - 1), &an) == .none)
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(adapterReminderAfter), &an) == .reminder)
+    assert(adapterNotice(phase: .rechargeFull, adapter: false, now: at(3 * adapterReminderAfter), &an) == .none)
+}
+
+func adapterNoticeOnlyInPhasesNeedingAdapter() {
+    var an = AdapterNoticeState()
+    assert(adapterNotice(phase: .dischargeTo10, adapter: false, now: at(0), &an) == .none)
+    assert(adapterNotice(phase: nil, adapter: false, now: at(0), &an) == .none)
+}
+
+func calibrationRestCountsOnlyOnAdapter() {
+    var r = Runtime(); r.calibration = .hold; r.phaseStart = at(0)
+    assert(tick(c, &r, 100, at: 1800) == .hold(at: 100))
+    _ = tick(c, &r, 100, ac: false, at: 3000)
+    _ = tick(c, &r, 100, ac: false, at: 4000); assert(r.calibration == .hold)
+    assert(!calibrationFinished(from: .hold, to: r.calibration))
+    let replug: TimeInterval = 7000
+    _ = tick(c, &r, 100, at: replug); assert(r.calibration == .hold)
+    _ = tick(c, &r, 100, at: replug + calibrationRestDuration - 100); assert(r.calibration == .hold)
+    _ = tick(c, &r, 100, at: replug + calibrationRestDuration + 100); assert(r.calibration == .returnToLimit)
+}
+
+func unpluggedCalibrationRestLeavesRuntimeUnchanged() {
+    var r = Runtime(); r.calibration = .hold; r.phaseStart = at(0)
+    _ = tick(c, &r, 100, ac: false, at: 1000)
+    let firstUnpluggedTick = r
+    _ = tick(c, &r, 100, ac: false, at: 2000)
+    assert(r == firstUnpluggedTick)
+}
+
+func calibrationRestBelow100RechargesFirst() {
+    var r = Runtime(); r.calibration = .hold; r.phaseStart = at(0)
+    assert(tick(c, &r, 99, ac: false, at: 3700) == .charge(to: 100) && r.calibration == .rechargeFull)
+    assert(tick(c, &r, 99, at: 3800) == .charge(to: 100))
+    let full: TimeInterval = 3900
+    _ = tick(c, &r, 100, at: full); assert(r.calibration == .hold)
+    _ = tick(c, &r, 100, at: full + calibrationRestDuration - 100); assert(r.calibration == .hold)
+    _ = tick(c, &r, 100, at: full + calibrationRestDuration); assert(r.calibration == .returnToLimit)
+}
+
+func calibrationRestWithoutStartBeginsOnAdapter() {
+    var r = Runtime(); r.calibration = .hold
+    let start: TimeInterval = 1000
+    _ = tick(c, &r, 100, at: start); assert(r.calibration == .hold && r.phaseStart == at(start))
+    _ = tick(c, &r, 100, at: start + calibrationRestDuration - 100); assert(r.calibration == .hold)
+    _ = tick(c, &r, 100, at: start + calibrationRestDuration + 100); assert(r.calibration == .returnToLimit)
+}
+
+func nativeLimitRoundingIsNotAnEpisode() {
+    var since: Date? = nil
+    assert(!pastLimitEpisodeStarts(.hold(at: 80), 80 + nativeChargeLimitStepPercent - 1, since: &since) && since == nil)
+}
+
+func aboveLimitWhileNotChargingIsNotAnEpisode() {
+    var since: Date? = nil
+    assert(!pastLimitEpisodeStarts(.hold(at: 80), 80 + nativeChargeLimitStepPercent, mA: 0, since: &since) && since == nil)
+}
+
+func pastLimitEpisodeStartsOnceAndEndsWhenLevelIsBack() {
+    var since: Date? = nil
+    assert(pastLimitEpisodeStarts(.hold(at: 80), 80 + nativeChargeLimitStepPercent, at: 10, since: &since) && since == at(10))
+    assert(!pastLimitEpisodeStarts(.hold(at: 80), 99, at: 20, since: &since) && !pastLimitEpisodeStarts(.hold(at: 80), 100, mA: 0, at: 30, since: &since))
+    assert(since == at(10))
+    assert(!pastLimitEpisodeStarts(.hold(at: 80), 80, since: &since) && since == nil)
+}
+
+func pastLimitEpisodeReportsHeldLevel() {
+    var since: Date? = nil
+    assert(pastLimitEpisode(.hold(at: 90), state: .pause, settled: true, inControl: true, adapter: true, limit: 80, percent: 95, amperage: 900,
+                            watts: 0, since: &since, now: Date()) == 90)
+}
+
+func unplugEndsPastLimitEpisode() {
+    var since: Date? = nil
+    assert(pastLimitEpisodeStarts(.hold(at: 80), 90, since: &since) && !pastLimitEpisodeStarts(.hold(at: 80), 92, ac: false, since: &since) && since == nil)
+}
+
+func modesThatChargeOnPurposeAreNotPastLimitEpisodes() {
+    var since: Date? = nil
+    assert(!pastLimitEpisodeStarts(.charge(to: 100), 95, .topup, since: &since) && !pastLimitEpisodeStarts(.hold(at: 100), 100, .calibration, since: &since))
+    assert(!pastLimitEpisodeStarts(.hold(at: 60), 70, .heatProtect, since: &since) && since == nil)
+}
+
+func pastLimitEpisodeWhileDrainingUsesWattsWhenNoAmperage() {
+    var since: Date? = nil
+    assert(80 == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: 10,
+                                  since: &since, now: Date()))
+    since = nil
+    assert(nil == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: -10,
+                                   since: &since, now: Date()))
+}
+
+func failedOwnActionIsNotBlamedOnMacOS() {
+    var since: Date? = nil
+    assert(!pastLimitEpisodeStarts(.discharge, 90, .discharging, serviceInControl: false, since: &since))
+    assert(!pastLimitEpisodeStarts(.hold(at: 70), 80, serviceInControl: false, since: &since) && since == nil)
+}
+
+func noPastLimitEpisodeOnTheTickThatChangesMode() {
+    var since: Date? = nil
+    var pc = Config(); pc.limit = 80; pc.drainAboveLimitOnAdapter = true
+    var pr = Runtime()
+    assert(tick(pc, &pr, 78) == .charge(to: 80) && pr.state == .charging)
+    pc.limit = 70
+    let pa = tick(pc, &pr, 78)
+    assert(pa == .discharge && pr.state == .discharging)
+    let amperageReadBeforeNewActionMA = 2000
+    assert(nil == pastLimitEpisode(pa, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78,
+                                   amperage: amperageReadBeforeNewActionMA, watts: 0, since: &since, now: Date()))
+    assert(nil == pastLimitEpisode(pa, state: pr.state, settled: true, inControl: true, adapter: true, limit: 70, percent: 78, amperage: -2000, watts: 0,
+                                   since: &since, now: Date()), "discharge has taken over on the next tick")
+    assert(since == nil)
+}
+
+func noPastLimitEpisodeOnModeChangeViaDischargeTo() {
+    var since: Date? = nil
+    var pc = Config(); pc.limit = 80
+    var pr = Runtime()
+    _ = tick(pc, &pr, 78)
+    pc.limit = 70; pr.discharge = true
+    assert(tick(pc, &pr, 78) == .discharge)
+    assert(nil == pastLimitEpisode(.discharge, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78, amperage: 2000, watts: 0,
+                                   since: &since, now: Date()))
+}
+
+func systemSettingsChargeLimitCountsOnlyWhenEnabledIn50to99() {
+    let failedRead = -1
+    assert(userChargeLimit(enabled: 1, limit: 80) == 80 && userChargeLimit(enabled: 0, limit: 80) == nil)
+    assert(userChargeLimit(enabled: 1, limit: 100) == nil && userChargeLimit(enabled: failedRead, limit: 80) == nil)
+    assert(userChargeLimit(enabled: 1, limit: failedRead) == nil && userChargeLimit(enabled: 1, limit: 0) == nil && userChargeLimit(enabled: 1, limit: 49) == nil)
+}
+
+func ledShowsGreenAtLimitAndBlinksOrangeWhenDischarging() {
+    var c = Config(); c.led = .indicate
+    var r = Runtime(); r.state = .pause
+    assert(ledColor(c, r, adapter: true, percent: 80) == .green)
+    r.state = .discharging; c.ledBlinkDischarge = true
+    assert(ledColor(c, r, adapter: true, percent: 90) == .orangeBlink)
+}
+
+func monthlyOn31stSkipsShortMonths() {
+    let t = ScheduledTask(action: .calibrate, repeatRule: .monthly, start: d("2026-01-31T09:00:00Z"))
+    assert(lastOccurrence(t, after: d("2026-04-01T00:00:00Z"), upTo: d("2026-04-30T23:00:00Z"), calendar: cal) == nil)
+    assert(lastOccurrence(t, after: d("2026-05-01T00:00:00Z"), upTo: d("2026-05-31T10:00:00Z"), calendar: cal) == d("2026-05-31T09:00:00Z"))
+}
+
+func weekdaysSkipWeekends() {
+    let friday = d("2026-10-23T09:00:00Z")
+    let t = ScheduledTask(action: .calibrate, repeatRule: .weekdays, start: friday)
+    assert(lastOccurrence(t, after: d("2026-10-23T10:00:00Z"), upTo: d("2026-10-25T23:00:00Z"), calendar: cal) == nil)
+    assert(lastOccurrence(t, after: d("2026-10-23T10:00:00Z"), upTo: d("2026-10-26T09:30:00Z"), calendar: cal) == d("2026-10-26T09:00:00Z"))
+}
+
+func longRunningRepeatsGiveTheirLatestOccurrence() {
+    let start = d("2020-01-31T09:00:00Z"), after = d("2026-05-01T00:00:00Z")
+    func last(_ rule: Repeat, upTo: String) -> Date? {
+        lastOccurrence(ScheduledTask(action: .calibrate, repeatRule: rule, start: start), after: after, upTo: d(upTo), calendar: cal)
+    }
+    assert(last(.daily, upTo: "2026-05-20T08:00:00Z") == d("2026-05-19T09:00:00Z"))
+    assert(last(.weekly, upTo: "2026-05-20T08:00:00Z") == d("2026-05-15T09:00:00Z"))
+    assert(last(.biweekly, upTo: "2026-05-20T08:00:00Z") == d("2026-05-15T09:00:00Z"))
+    assert(last(.monthly, upTo: "2026-06-30T10:00:00Z") == d("2026-05-31T09:00:00Z"))
+    assert(last(.yearly, upTo: "2026-06-30T10:00:00Z") == nil)
+}
+
+func oneOffTaskOccursAtItsStart() {
+    let t = ScheduledTask(action: .calibrate, repeatRule: .never, start: d("2026-10-23T09:00:00Z"))
+    assert(lastOccurrence(t, after: d("2026-10-01T00:00:00Z"), upTo: d("2026-10-24T00:00:00Z"), calendar: cal) == d("2026-10-23T09:00:00Z"))
+}
+
+func macWattsIsLoadMinusPortsUnlessPortsExceedLoad() {
+    assert(macWattsExcludingPorts(system: 27, ports: [1, 13]) == 13)
+    assert(macWattsExcludingPorts(system: 10, ports: [13]) == 10)
+}
+
+func powerHistoryDropsPointsOutsideWindow() {
+    let older = [0.0, 100, 200].map { SoCPowerPoint(date: at($0), averagePower: pw) }
+    assert(appendPowerPoint(older, SoCPowerPoint(date: at(300), averagePower: pw), window: 250) == pwHistory)
+}
+
+func powerHistoryDropsPointsDatedAfterTheNewOne() {
+    let afterClockJump = [SoCPowerPoint(date: at(400), averagePower: pw)]
+    assert(appendPowerPoint(afterClockJump, SoCPowerPoint(date: at(300), averagePower: pw), window: 250) == [SoCPowerPoint(date: at(300), averagePower: pw)])
+}
+
+func currentPowerIsNewestWhileFresh() {
+    let maxGapWithoutInterval = socStaleAfterIntervals * assumedPowerSampleInterval
+    assert(currentPower(pwHistory, now: at(300 + maxGapWithoutInterval)) == pw)
+    assert(currentPower(pwHistory, now: at(300 + maxGapWithoutInterval + 1)) == nil && currentPower([], now: Date()) == nil)
+}
+
+func currentPowerLastsTwoOwnIntervals() {
+    let interval: TimeInterval = 30
+    let pw30 = [SoCPowerPoint(date: at(300), averagePower: pw, samplingInterval: interval)]
+    assert(currentPower(pw30, now: at(300 + socStaleAfterIntervals * interval)) == pw)
+    assert(currentPower(pw30, now: at(300 + socStaleAfterIntervals * interval + 1)) == nil)
+}
+
+func powerGapOverTwoIntervalsSplitsCurve() {
+    let pwGaps = [0.0, 5, 10, 60, 65, 75].map { SoCPowerPoint(date: at($0), averagePower: pw) }
+    assert(powerSegments(pwGaps) == [0, 0, 0, 1, 1, 1] && powerSegments([]).isEmpty)
+}
+
+func powerPoints(_ pts: [(TimeInterval, TimeInterval)]) -> [SoCPowerPoint] {
+    pts.map { SoCPowerPoint(date: at($0.0), averagePower: pw, samplingInterval: $0.1) }
+}
+
+func segmentsAcrossIntervalChange(old: TimeInterval, new: TimeInterval, gap: TimeInterval) -> [Int] {
+    powerSegments(powerPoints([(0, old), (old, old), (old + gap, new), (old + gap + new, new)]))
+}
+
+func intervalChangeRestartGapDoesNotSplit() {
+    let oneToFiveRestartGap = 1 + 2 * 5 + socIntervalChangeSlack
+    assert(segmentsAcrossIntervalChange(old: 1, new: 5, gap: 11.55) == [0, 0, 0, 0])
+    assert(segmentsAcrossIntervalChange(old: 1, new: 5, gap: oneToFiveRestartGap) == [0, 0, 0, 0])
+    assert(segmentsAcrossIntervalChange(old: 1, new: 5, gap: oneToFiveRestartGap + 0.01) == [0, 0, 1, 1])
+    assert(segmentsAcrossIntervalChange(old: 5, new: 1, gap: 12) == [0, 0, 0, 0] && segmentsAcrossIntervalChange(old: 5, new: 1, gap: 12.01) == [0, 0, 1, 1])
+    assert(segmentsAcrossIntervalChange(old: 1, new: 30, gap: 66) == [0, 0, 0, 0] && segmentsAcrossIntervalChange(old: 1, new: 30, gap: 66.01) == [0, 0, 1, 1])
+    assert(segmentsAcrossIntervalChange(old: 30, new: 1, gap: 60) == [0, 0, 0, 0] && segmentsAcrossIntervalChange(old: 30, new: 1, gap: 60.01) == [0, 0, 1, 1])
+}
+
+func realGapAfterIntervalChangeStillSplits() {
+    assert(powerSegments(powerPoints([(0, 30), (30, 30), (60, 30), (61.5, 1), (62.5, 1), (63.5, 1), (66, 1)])) == [0, 0, 0, 0, 0, 0, 1])
+}
+
+func appRefreshFollowsShortPowerIntervalElsePollInterval() {
+    assert(PowerInterval.allCases.map(appRefreshInterval) == [appMaxRefreshInterval, 1, 2, 2, 2, 2])
+}
+
+func powermetricsArgumentsFixedExceptIntervalMs() {
+    assert(powermetricsArguments(.off) == nil)
+    assert(powermetricsArguments(.s1) == ["--samplers", "cpu_power,gpu_power", "-i", "1000", "-f", "plist"])
+    let intervalMsIndex = 3
+    for i in PowerInterval.allCases where i != .off {
+        var a = powermetricsArguments(i)!
+        assert(a[intervalMsIndex] == String(i.rawValue * 1000), "\(i)")
+        a[intervalMsIndex] = "5000"
+        assert(a == powermetricsArguments(.s5)!)
+    }
+}
+
+func powerIntervalDefaultsToFiveSeconds() {
+    var pwConfig = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
+    assert(Config().powerInterval == .s5 && pwConfig["powerInterval"] as? Int == 5)
+    pwConfig["powerInterval"] = nil
+    assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: pwConfig)).powerInterval == .s5, "config without it")
+}
+
+func powerIntervalDecodesListedValues() {
+    var pwConfig = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
+    pwConfig["powerInterval"] = 1
+    assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: pwConfig)).powerInterval == .s1)
+    pwConfig["powerInterval"] = 0
+    assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: pwConfig)).powerInterval == .off)
+    pwConfig["powerInterval"] = 2
+    if case .setConfig(let c)? = try? JSONDecoder().decode(Command.self, from: JSONSerialization.data(withJSONObject: ["setConfig": ["_0": pwConfig]])) {
+        assert(c.powerInterval == .s2)
+    } else { assert(false) }
+}
+
+func powerIntervalOutsideListFailsDecode() {
+    var pwConfig = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
+    pwConfig["powerInterval"] = 3
+    assert((try? JSONDecoder().decode(Command.self, from: JSONSerialization.data(withJSONObject: ["setConfig": ["_0": pwConfig]]))) == nil)
+}
+
+func replyOmitsStalePowerPoints() {
+    assert(recentPowerPoints(pwHistory, now: at(420), window: 250).map(\.date.timeIntervalSince1970) == [200, 300])
+    assert(recentPowerPoints(pwHistory, now: at(1000), window: 250).isEmpty)
+}
+
+func powermetricsStreamTakesNulTerminatedSamplesKeepsTail() {
+    var pmBuffer = Data("a\0\0b\0par".utf8)
+    let pmTaken = takePlistSamples(&pmBuffer, maxBytes: 10)
+    assert(pmTaken.samples == [Data("a".utf8), Data("b".utf8)] && !pmTaken.dropped && pmBuffer == Data("par".utf8))
+}
+
+func oversizedPowermetricsTailIsDropped() {
+    var pmBuffer = Data("partial sample".utf8)
+    let pmOversized = takePlistSamples(&pmBuffer, maxBytes: 10)
+    assert(pmOversized.samples.isEmpty && pmOversized.dropped && pmBuffer.isEmpty)
+}
+
 func pmSample(_ root: [String: Any]) -> Data { try! PropertyListSerialization.data(fromPropertyList: root, format: .xml, options: 0) }
-let pmReal = Data(#"""
+
+let trimmedM4ProPowermetricsSample = Data(#"""
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -417,169 +709,711 @@ let pmReal = Data(#"""
 </dict>
 </plist>
 """#.utf8)
-let pm = socPower(plist: pmReal)!
-assert(abs(pm.cpuWatts - 0.214 / 1.016464625) < 1e-12 && abs(pm.gpuWatts - 0.035 / 1.016464625) < 1e-12 && pm.aneWatts == 0)
-// No elapsed time: the -i interval.
-assert(socPower(plist: pmSample(["processor": ["cpu_energy": 15000, "gpu_energy": 5000]])) == SoCPower(cpuWatts: 3, gpuWatts: 1, aneWatts: 0))
-// Malformed: not a plist, energies missing, absurd values.
-assert(socPower(plist: Data("garbage".utf8)) == nil && socPower(plist: pmSample(["processor": ["cpu_energy": 1]])) == nil)
-assert(socPower(plist: pmSample(["elapsed_ns": 1, "processor": ["cpu_energy": 3000, "gpu_energy": 1000]])) == nil)
 
-// Old and new clients and services: the status request's SoC flag is optional both ways.
-assert(String(data: try! JSONEncoder().encode(Command.status()), encoding: .utf8) == #"{"status":{}}"#)
-if case .status(let soc) = try! JSONDecoder().decode(Command.self, from: Data(#"{"status":{"soc":true}}"#.utf8)) { assert(soc == true) } else { assert(false) }
-// Status with the history decodes, and a Status without it (older service) leaves it nil.
-var socStatus = Status(config: Config(), runtime: Runtime(), percent: 80, hardwarePercent: nil, adapter: true, temperature: nil, adapterWatts: 0, adapterRatedWatts: nil, systemWatts: 0, batteryWatts: 0, nativeLimit: true, sleepDisabled: false, history: [])
-socStatus.socHistory = [SoCPowerPoint(date: Date(timeIntervalSince1970: 0), power: SoCPower(cpuWatts: 1, gpuWatts: 2, aneWatts: 0))]
-assert(try! JSONDecoder().decode(Status.self, from: JSONEncoder().encode(socStatus)).socHistory == socStatus.socHistory)
-var socOld = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(socStatus)) as! [String: Any]
-socOld["socHistory"] = nil
-assert(try! JSONDecoder().decode(Status.self, from: JSONSerialization.data(withJSONObject: socOld)).socHistory == nil)
-
-// Power flow labels: close centres are spread by gap and stay inside the height.
-assert(spreadLabels([50, 51, 52], gap: 14, height: 200) == [50, 64, 78])
-assert(spreadLabels([100, 108], gap: 14, height: 110) == [89, 103])
-
-// Device icon: Apple devices by name, the rest generic.
-assert(deviceIcon("iPhone") == "iphone" && deviceIcon("AirPods Charging Case") == "airpods" && deviceIcon(nil) == "cable.connector")
-
-// Health series: a point needs both capacities; the calibration flag is only stored when set.
-let snap = BatterySnapshot(date: d("2026-10-01T12:00:00Z"), maxCapacity: 4200, nominalCapacity: 4300, designCapacity: 4800, cycleCount: 100, temperature: nil, percent: 80)
-assert(healthSample(snap)?.health == 87.5 && healthSample(snap)?.calibration == nil && healthSample(snap, calibration: true)?.calibration == true)
-var noDesign = snap; noDesign.designCapacity = 0
-assert(healthSample(noDesign) == nil)
-
-// Health series: one point per calendar day, also after the clock moved back.
-func hp(_ s: String, _ m: Int = 4200, cycles: Int? = 100, cal: Bool? = nil) -> HealthSample {
-    HealthSample(date: d(s), maxCapacity: m, nominalCapacity: m + 100, designCapacity: 4800, cycleCount: cycles, calibration: cal)
+func powermetricsSampleConvertsMillijoulesOverElapsedToWatts() {
+    let pm = socPower(plist: trimmedM4ProPowermetricsSample)!
+    let elapsedS = 1.016464625, cpuEnergyJ = 0.214, processorGpuEnergyJ = 0.035
+    assert(abs(pm.cpuWatts - cpuEnergyJ / elapsedS) < 1e-12 && abs(pm.gpuWatts - processorGpuEnergyJ / elapsedS) < 1e-12 && pm.aneWatts == 0)
 }
-assert(healthSampleDue([], now: d("2026-10-01T12:00:00Z"), calendar: cal))
-assert(!healthSampleDue([hp("2026-10-01T00:30:00Z")], now: d("2026-10-01T23:00:00Z"), calendar: cal))
-assert(healthSampleDue([hp("2026-10-01T23:00:00Z")], now: d("2026-10-02T00:10:00Z"), calendar: cal))
-assert(!healthSampleDue([hp("2026-09-01T12:00:00Z"), hp("2026-10-01T12:00:00Z")], now: d("2026-09-01T18:00:00Z"), calendar: cal))
 
-// Health series: inserted in date order; daily kept for 180 days, then the first point of each week, calibrations always.
-var series: [HealthSample] = []
-var day = d("2025-01-01T12:00:00Z")
-while day <= d("2026-10-01T12:00:00Z") {
-    series = addHealthSample(series, HealthSample(date: day, maxCapacity: 4200, nominalCapacity: nil, designCapacity: 4800, cycleCount: nil, calibration: nil), now: day, calendar: cal)
-    day = day.addingTimeInterval(86400)
+func powerFallsBackToDefaultIntervalWithoutElapsed() {
+    assert(socPower(plist: pmSample(["processor": ["cpu_energy": 15000, "gpu_energy": 5000]])) == SoCPower(cpuWatts: 3, gpuWatts: 1, aneWatts: 0))
 }
-series = addHealthSample(series, hp("2025-03-05T18:00:00Z", cal: true), now: d("2026-10-01T12:00:00Z"), calendar: cal)
-assert(zip(series, series.dropFirst()).allSatisfy { $0.date <= $1.date })
-let cutoff = d("2026-10-01T12:00:00Z").addingTimeInterval(-180 * 86400)
-assert(series.filter { $0.date >= cutoff }.count == 181)
-let old = series.filter { $0.date < cutoff && $0.calibration != true }
-assert(Set(old.map { cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: $0.date) }).count == old.count && (65...67).contains(old.count))
-assert(series.contains { $0.calibration == true })
 
-// Health series: over the cap, daily and weekly points go before calibration points, oldest first.
-func minute(_ i: Int, cal c: Bool?) -> HealthSample {
-    HealthSample(date: d("2026-01-01T00:00:00Z").addingTimeInterval(Double(i) * 60), maxCapacity: 4200, nominalCapacity: nil, designCapacity: 4800,
-                 cycleCount: nil, calibration: c)
+func malformedPowermetricsSampleIsRejected() {
+    assert(socPower(plist: Data("garbage".utf8)) == nil && socPower(plist: pmSample(["processor": ["cpu_energy": 1]])) == nil)
+    assert(socPower(plist: pmSample(["elapsed_ns": 1, "processor": ["cpu_energy": 3000, "gpu_energy": 1000]])) == nil, "absurd values")
 }
-let capNow = d("2026-01-02T00:00:00Z")
-series = (0..<600).reduce([]) { s, i in addHealthSample(s, minute(i, cal: i % 2 == 0 ? true : nil), now: capNow, calendar: cal) }
-assert(series.count == healthMaxSamples && series.filter { $0.calibration == true }.count == 300)
-assert(series.last?.date == minute(599, cal: nil).date && series.first?.date == minute(0, cal: true).date)
-series = (0..<600).reduce([]) { s, i in addHealthSample(s, minute(i, cal: true), now: capNow, calendar: cal) }
-assert(series.count == healthMaxSamples && series.first?.date == minute(80, cal: true).date)
 
-// Health series: a point dated more than a day ahead is refused, and such points drop out once the clock is back.
-let base = [hp("2026-10-01T12:00:00Z")]
-assert(addHealthSample(base, hp("2026-10-03T12:00:00Z"), now: d("2026-10-01T12:00:00Z"), calendar: cal) == base)
-assert(addHealthSample([hp("2026-10-01T12:00:00Z"), hp("2027-10-01T12:00:00Z")], hp("2026-10-02T12:00:00Z"), now: d("2026-10-02T12:00:00Z"), calendar: cal)
-       == [hp("2026-10-01T12:00:00Z"), hp("2026-10-02T12:00:00Z")])
-// The thinning cutoff follows the current time, not the inserted point.
-let daily = (0..<200).map { i in HealthSample(date: d("2026-10-01T12:00:00Z").addingTimeInterval(-Double(i) * 86400), maxCapacity: 4200,
-                                              nominalCapacity: nil, designCapacity: 4800, cycleCount: nil, calibration: nil) }.reversed()
-let thinned = addHealthSample(Array(daily), hp("2026-03-01T12:00:00Z", cal: true), now: d("2026-10-01T12:00:00Z"), calendar: cal)
-assert(thinned.filter { $0.calibration != true && $0.date < cutoff }.count <= 3)
+func statusSocFlagIsOptionalBothWays() {
+    assert(String(data: try! JSONEncoder().encode(Command.status()), encoding: .utf8) == #"{"status":{}}"#)
+    if case .status(let soc) = try! JSONDecoder().decode(Command.self, from: Data(#"{"status":{"soc":true}}"#.utf8)) { assert(soc == true) } else { assert(false) }
+}
 
-// Health series: one point per date; the calibration point replaces the daily point of the same tick, never the reverse.
-let tickDaily = hp("2026-10-01T12:00:00Z"), tickCal = hp("2026-10-01T12:00:00Z", 4300, cal: true)
-assert(addHealthSample([tickDaily], tickCal, now: tickDaily.date, calendar: cal) == [tickCal])
-assert(addHealthSample([tickCal], tickDaily, now: tickDaily.date, calendar: cal) == [tickCal])
-assert(addHealthSample([tickDaily], tickDaily, now: tickDaily.date, calendar: cal) == [tickDaily])
+func statusWithoutSocHistoryDecodesNil() {
+    var socStatus = Status(config: Config(), runtime: Runtime(), percent: 80, hardwarePercent: nil, adapter: true, temperature: nil, adapterWatts: 0, adapterRatedWatts: nil, systemWatts: 0, batteryChargeWatts: 0, nativeLimit: true, sleepDisabled: false, history: [])
+    socStatus.socHistory = [SoCPowerPoint(date: at(0), averagePower: SoCPower(cpuWatts: 1, gpuWatts: 2, aneWatts: 0))]
+    assert(try! JSONDecoder().decode(Status.self, from: JSONEncoder().encode(socStatus)).socHistory == socStatus.socHistory)
+    var olderService = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(socStatus)) as! [String: Any]
+    olderService["socHistory"] = nil
+    assert(try! JSONDecoder().decode(Status.self, from: JSONSerialization.data(withJSONObject: olderService)).socHistory == nil)
+}
 
-// Health series on the wire: the request round-trips, the series rides only in its reply, older payloads decode.
-let enc = JSONEncoder(), dec = JSONDecoder()
-if case .healthHistory = try! dec.decode(Command.self, from: enc.encode(Command.healthHistory)) {} else { assert(false) }
-var wire = Status(config: Config(), runtime: Runtime(), percent: 80, hardwarePercent: nil, adapter: true, temperature: nil, adapterWatts: 0,
-                  adapterRatedWatts: nil, systemWatts: 0, batteryWatts: 0, batteryAmperage: nil, ports: nil, nativeLimit: true, sleepDisabled: false,
-                  history: [], battery: nil, lastCalibration: nil, appleChargeLimit: nil)
-assert(!String(decoding: try! enc.encode(wire), as: UTF8.self).contains("healthHistory"))
-wire.healthHistory = [tickDaily, tickCal]
-assert(try! dec.decode(Status.self, from: enc.encode(wire)).healthHistory == [tickDaily, tickCal])
-var oldJSON = try! JSONSerialization.jsonObject(with: enc.encode(wire)) as! [String: Any]
-oldJSON["healthHistory"] = nil
-assert(try! dec.decode(Status.self, from: JSONSerialization.data(withJSONObject: oldJSON)).healthHistory == nil)
-let noFlag = #"{"date":0,"maxCapacity":4200,"designCapacity":4800}"#.data(using: .utf8)!
-assert(try! dec.decode(HealthSample.self, from: noFlag) == HealthSample(date: Date(timeIntervalSinceReferenceDate: 0), maxCapacity: 4200,
-                                                                        nominalCapacity: nil, designCapacity: 4800, cycleCount: nil, calibration: nil))
+func powerFlowLabelsSpreadWithinHeight() {
+    assert(spreadLabels([50, 51, 52], gap: 14, height: 200) == [50, 64, 78])
+    assert(spreadLabels([100, 108], gap: 14, height: 110) == [89, 103])
+}
 
-// Health range: starts 3 months or 1 year back.
-assert(healthRangeStart(.threeMonths, now: d("2026-10-30T12:00:00Z"), calendar: cal) == d("2026-07-30T12:00:00Z"))
-assert(healthRangeStart(.year, now: d("2026-10-30T12:00:00Z"), calendar: cal) == d("2025-10-30T12:00:00Z"))
+func firstPowerFlowLabelsStayInsideChart() {
+    assert(spreadLabels([2, 3, 4], gap: 14, height: 200) == [7, 21, 35])
+}
 
-// Health change: first to last point, cycles only when both are known; needs two points.
-let change = healthChange([hp("2026-07-01T12:00:00Z", 4260, cycles: 100), hp("2026-08-01T12:00:00Z"), hp("2026-10-01T12:00:00Z", 4200, cycles: 114)])!
-assert(abs(change.points - -1.25) < 1e-9 && change.cycles == 14 && change.days == 92)
-assert(healthChange([hp("2026-07-01T12:00:00Z", cycles: nil), hp("2026-10-01T12:00:00Z")])?.cycles == nil)
-assert(healthChange([hp("2026-07-01T12:00:00Z")]) == nil)
-assert(healthSpan(days: 0) == (1, .days) && healthSpan(days: 59) == (59, .days) && healthSpan(days: 92) == (3, .months) && healthSpan(days: 365) == (1, .years) && healthSpan(days: 400) == (13, .months) && healthSpan(days: 800) == (2, .years))
+func crowdedPowerFlowLabelsOverlapEvenlyWithinHeight() {
+    assert(spreadLabels([5, 5, 5, 5], gap: 14, height: 40) == [5, 15, 25, 35])
+    assert(spreadLabels([3], gap: 14, height: 10) == [5])
+}
 
-// Health chart strings in French.
-UserDefaults.standard.register(defaults: [languageKey: "fr"])
-for k in ["3 months", "1 year", "All", "Health over time", "Not enough data yet: one point is recorded per day.", "Period",
-          "%d days", "1 day", "%d months", "%d years", "%@ points in %@", "no new cycle", "+1 cycle", "+%d cycles",
-          "Health history unavailable: the ChargeKeeper service did not answer (restart it after an update)."] { assert(tr(k) != k, k) }
-assert(tr("%@ points in %@", "−1,2", tr("%d months", 3)) == "−1,2 pt en 3 mois" && tr("+%d cycles", 14) == "14 cycles de plus")
-UserDefaults.standard.register(defaults: [languageKey: "system"])
+func deviceIconMatchesAppleNamesElseGeneric() {
+    assert(deviceIcon("iPhone") == "iphone" && deviceIcon("AirPods Charging Case") == "airpods" && deviceIcon(nil) == "cable.connector")
+}
 
-// Settings search: English and French text, accents and case ignored, every word required.
-let ids = { (q: String) in searchSettings(q).map(\.id) }
-assert(ids("login") == ["openAtLogin"] && ids("connexion") == ["openAtLogin"])
-assert(ids("REVEIL") == ["catchUp"] && ids("réveil") == ids("reveil"))
-assert(ids("niveau veille") == ["sleepFreeze"] && ids("login quit").isEmpty && ids("  ").isEmpty)
-assert(Set(settingsIndex.map(\.id)).count == settingsIndex.count)
-for e in settingsIndex { for k in [e.label, e.description].compactMap({ $0 }) { assert(french[k] != nil, k) } }
+func healthSampleNeedsBothCapacities() {
+    let snap = BatterySnapshot(date: d("2026-10-01T12:00:00Z"), fullChargeCapacityMAh: 4200, nominalCapacityMAh: 4300, designCapacityMAh: 4800, cycleCount: 100, temperature: nil, percent: 80)
+    assert(healthSample(snap)?.healthPercent == 87.5 && healthSample(snap)?.fromCalibration == false && healthSample(snap, calibration: true)?.fromCalibration == true)
+    var noDesign = snap; noDesign.designCapacityMAh = 0
+    assert(healthSample(noDesign) == nil)
+}
 
-// Log file names: one per UTC day, round trip; other names and impossible dates are not log files.
-let logToday = logDay(d("2026-11-03T23:59:59Z"))
-assert(logToday == logDay(d("2026-11-03T00:00:00Z")) && logToday == logDay(d("2026-11-04T00:00:00Z")) - 1)
-assert(logFileName(day: logToday) == "chargekeeper-2026-11-03.log" && logFileDay("chargekeeper-2026-11-03.log") == logToday)
-for n in ["chargekeeper-2026-02-31.log", "chargekeeper-2026-11-3.log", "chargekeeper-2026-11-03.log.tmp", "other-2026-11-03.log",
-          "chargekeeper-2026-11-0３.log", "chargekeeper-+026-11-03.log"] { assert(logFileDay(n) == nil, n) }
+func healthSampleDueOncePerCalendarDay() {
+    assert(healthSampleDue([], now: d("2026-10-01T12:00:00Z"), calendar: cal))
+    assert(!healthSampleDue([hp("2026-10-01T00:30:00Z")], now: d("2026-10-01T23:00:00Z"), calendar: cal))
+    assert(healthSampleDue([hp("2026-10-01T23:00:00Z")], now: d("2026-10-02T00:10:00Z"), calendar: cal))
+    assert(!healthSampleDue([hp("2026-09-01T12:00:00Z"), hp("2026-10-01T12:00:00Z")], now: d("2026-09-01T18:00:00Z"), calendar: cal), "clock moved back")
+}
 
-// Log retention: whole days, a file goes once its last second is older than the kept days.
-assert(!logFileExpired(day: logToday, now: d("2026-11-04T23:59:59Z"), keepDays: 1))
-assert(logFileExpired(day: logToday, now: d("2026-11-05T00:00:00Z"), keepDays: 1))
-assert(!logFileExpired(day: logToday, now: d("2026-11-10T23:59:59Z"), keepDays: 7) && logFileExpired(day: logToday, now: d("2026-11-11T00:00:00Z"), keepDays: 7))
+func healthSeriesThinsToWeeklyAfterDailyKeepDays() {
+    let now = d("2026-10-01T12:00:00Z")
+    var series: [HealthSample] = []
+    var day = d("2025-01-01T12:00:00Z")
+    while day <= now {
+        series = addHealthSample(series, HealthSample(date: day, fullChargeCapacityMAh: 4200, nominalCapacityMAh: nil, designCapacityMAh: 4800, cycleCount: nil, fromCalibration: false), now: day, calendar: cal)
+        day = day.addingTimeInterval(secondsPerDay)
+    }
+    series = addHealthSample(series, hp("2025-03-05T18:00:00Z", calibration: true), now: now, calendar: cal)
+    assert(zip(series, series.dropFirst()).allSatisfy { $0.date <= $1.date })
+    let cutoff = now.addingTimeInterval(-Double(healthDailyRetentionDays) * secondsPerDay)
+    assert(series.filter { $0.date >= cutoff }.count == healthDailyRetentionDays + 1)
+    let old = series.filter { $0.date < cutoff && !$0.fromCalibration }
+    assert(Set(old.map { cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: $0.date) }).count == old.count && (65...67).contains(old.count))
+    assert(series.contains(where: \.fromCalibration))
+}
 
-// Log lines: round trip, line breaks flattened so one entry stays one line, foreign lines rejected.
-let logEntry = LogLine(date: d("2026-11-03T08:33:47Z"), level: .warn, message: "socket: invalid request\nnext")
-assert(logLineText(logEntry) == "2026-11-03T08:33:47Z warn socket: invalid request next\n")
-assert(parseLogLine(logLineText(logEntry).dropLast()) == LogLine(date: logEntry.date, level: .warn, message: "socket: invalid request next"))
-assert(parseLogLine("2026-11-03T08:33:47Z 80%: Pause -> Discharging") == nil && parseLogLine("") == nil)
-assert(LogLevel.info < .warn && .warn < .error)
+func minutePoint(_ i: Int, calibration: Bool) -> HealthSample {
+    HealthSample(date: d("2026-01-01T00:00:00Z").addingTimeInterval(Double(i) * 60), fullChargeCapacityMAh: 4200, nominalCapacityMAh: nil, designCapacityMAh: 4800,
+                 cycleCount: nil, fromCalibration: calibration)
+}
 
-// Config from a service older than the log settings: decodes with the log defaults.
-var oldConfig = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Config(logEnabled: false, logDays: 30))) as! [String: Any]
-oldConfig["logEnabled"] = nil; oldConfig["logDays"] = nil
-assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: oldConfig)) == Config())
-assert(try! JSONDecoder().decode(Config.self, from: JSONEncoder().encode(Config(logEnabled: false, logDays: 30))) == Config(logEnabled: false, logDays: 30))
+func healthSeriesCapDropsDailyBeforeCalibration() {
+    let capNow = d("2026-01-02T00:00:00Z"), pointCount = 600
+    var series = (0..<pointCount).reduce([]) { s, i in addHealthSample(s, minutePoint(i, calibration: i % 2 == 0), now: capNow, calendar: cal) }
+    assert(series.count == healthMaxSamples && series.filter(\.fromCalibration).count == pointCount / 2)
+    assert(series.last?.date == minutePoint(pointCount - 1, calibration: false).date && series.first?.date == minutePoint(0, calibration: true).date)
+    series = (0..<pointCount).reduce([]) { s, i in addHealthSample(s, minutePoint(i, calibration: true), now: capNow, calendar: cal) }
+    assert(series.count == healthMaxSamples && series.first?.date == minutePoint(pointCount - healthMaxSamples, calibration: true).date, "oldest first")
+}
 
-// Menu window: centred under the status item, clamped inside the screen, on any display origin.
-let mainScreen = 0.0...1512, leftScreen = -1920.0...0, rightScreen = 1512.0...4072
-assert(centeredMenuX(width: 320, under: 1000...1030, in: mainScreen, margin: 8) == 855)
-assert(centeredMenuX(width: 320, under: 1480...1510, in: mainScreen, margin: 8) == 1184)
-assert(centeredMenuX(width: 320, under: 20...50, in: mainScreen, margin: 8) == 8)
-assert(centeredMenuX(width: 320, under: -900...(-870), in: leftScreen, margin: 8) == -1045)
-assert(centeredMenuX(width: 320, under: -1915...(-1885), in: leftScreen, margin: 8) == -1912)
-assert(centeredMenuX(width: 320, under: -40...(-10), in: leftScreen, margin: 8) == -328)
-assert(centeredMenuX(width: 320, under: 1520...1550, in: rightScreen, margin: 8) == 1520)
-assert(centeredMenuX(width: 320, under: 3000...3030, in: rightScreen, margin: 8) == 2855)
-assert(centeredMenuX(width: 2000, under: 1000...1030, in: mainScreen, margin: 8) == 8)
+func healthSeriesRefusesFutureDatedPoints() {
+    let base = [hp("2026-10-01T12:00:00Z")]
+    assert(addHealthSample(base, hp("2026-10-03T12:00:00Z"), now: d("2026-10-01T12:00:00Z"), calendar: cal) == base)
+    assert(addHealthSample([hp("2026-10-01T12:00:00Z"), hp("2027-10-01T12:00:00Z")], hp("2026-10-02T12:00:00Z"), now: d("2026-10-02T12:00:00Z"), calendar: cal)
+           == [hp("2026-10-01T12:00:00Z"), hp("2026-10-02T12:00:00Z")], "future points drop once the clock is back")
+}
 
+func thinningCutoffUsesNowNotInsertedPoint() {
+    let now = d("2026-10-01T12:00:00Z")
+    let daily = (0..<200).map { i in HealthSample(date: now.addingTimeInterval(-Double(i) * secondsPerDay), fullChargeCapacityMAh: 4200,
+                                                  nominalCapacityMAh: nil, designCapacityMAh: 4800, cycleCount: nil, fromCalibration: false) }.reversed()
+    let thinned = addHealthSample(Array(daily), hp("2026-03-01T12:00:00Z", calibration: true), now: now, calendar: cal)
+    let cutoff = now.addingTimeInterval(-Double(healthDailyRetentionDays) * secondsPerDay)
+    assert(thinned.filter { !$0.fromCalibration && $0.date < cutoff }.count <= 3)
+}
+
+func healthSampleCalibrationFlagSurvivesEncoding() {
+    for flag in [true, false] {
+        let sample = hp("2026-10-01T12:00:00Z", calibration: flag)
+        assert(try! JSONDecoder().decode(HealthSample.self, from: JSONEncoder().encode(sample)).fromCalibration == flag)
+    }
+}
+
+func calibrationPointReplacesDailyPointOfSameTick() {
+    let tickDaily = hp("2026-10-01T12:00:00Z"), tickCal = hp("2026-10-01T12:00:00Z", 4300, calibration: true)
+    assert(addHealthSample([tickDaily], tickCal, now: tickDaily.date, calendar: cal) == [tickCal])
+    assert(addHealthSample([tickCal], tickDaily, now: tickDaily.date, calendar: cal) == [tickCal])
+    assert(addHealthSample([tickDaily], tickDaily, now: tickDaily.date, calendar: cal) == [tickDaily])
+}
+
+func healthHistoryRequestRoundTrips() {
+    if case .healthHistory = try! JSONDecoder().decode(Command.self, from: JSONEncoder().encode(Command.healthHistory)) {} else { assert(false) }
+}
+
+func healthStatus() -> Status {
+    Status(config: Config(), runtime: Runtime(), percent: 80, hardwarePercent: nil, adapter: true, temperature: nil, adapterWatts: 0,
+           adapterRatedWatts: nil, systemWatts: 0, batteryChargeWatts: 0, batteryChargeMilliamps: nil, usbCOutputPorts: nil, nativeLimit: true, sleepDisabled: false,
+           history: [], battery: nil, lastCalibration: nil, systemSettingsChargeLimit: nil)
+}
+
+func healthHistoryRidesOnlyInItsReply() {
+    var wire = healthStatus()
+    assert(!String(decoding: try! JSONEncoder().encode(wire), as: UTF8.self).contains("healthHistory"))
+    let series = [hp("2026-10-01T12:00:00Z"), hp("2026-10-01T12:00:00Z", 4300, calibration: true)]
+    wire.healthHistory = series
+    assert(try! JSONDecoder().decode(Status.self, from: JSONEncoder().encode(wire)).healthHistory == series)
+}
+
+func olderHealthPayloadsDecode() {
+    var wire = healthStatus()
+    wire.healthHistory = [hp("2026-10-01T12:00:00Z")]
+    var olderService = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(wire)) as! [String: Any]
+    olderService["healthHistory"] = nil
+    assert(try! JSONDecoder().decode(Status.self, from: JSONSerialization.data(withJSONObject: olderService)).healthHistory == nil)
+    let noFlag = #"{"date":0,"maxCapacity":4200,"designCapacity":4800}"#.data(using: .utf8)!
+    assert(try! JSONDecoder().decode(HealthSample.self, from: noFlag) == HealthSample(date: Date(timeIntervalSinceReferenceDate: 0), fullChargeCapacityMAh: 4200,
+                                                                                     nominalCapacityMAh: nil, designCapacityMAh: 4800, cycleCount: nil, fromCalibration: false))
+}
+
+func healthRangeStartsThreeMonthsOrOneYearBack() {
+    assert(healthRangeStart(.threeMonths, now: d("2026-10-30T12:00:00Z"), calendar: cal) == d("2026-07-30T12:00:00Z"))
+    assert(healthRangeStart(.year, now: d("2026-10-30T12:00:00Z"), calendar: cal) == d("2025-10-30T12:00:00Z"))
+}
+
+func healthChangeNeedsTwoPointsAndBothCycleCounts() {
+    let change = healthChange([hp("2026-07-01T12:00:00Z", 4260, cycles: 100), hp("2026-08-01T12:00:00Z"), hp("2026-10-01T12:00:00Z", 4200, cycles: 114)])!
+    assert(abs(change.healthPercentagePoints - -1.25) < 1e-9 && change.cycles == 14 && change.days == 92)
+    assert(healthChange([hp("2026-07-01T12:00:00Z", cycles: nil), hp("2026-10-01T12:00:00Z")])?.cycles == nil)
+    assert(healthChange([hp("2026-07-01T12:00:00Z")]) == nil)
+}
+
+func healthSpanPicksDaysMonthsOrYears() {
+    assert(healthSpan(days: 0) == (1, .days) && healthSpan(days: 59) == (59, .days) && healthSpan(days: 92) == (3, .months))
+    assert(healthSpan(days: 365) == (1, .years) && healthSpan(days: 400) == (13, .months) && healthSpan(days: 800) == (2, .years))
+}
+
+func healthChartStringsAreTranslated() {
+    useLanguage("fr")
+    defer { useLanguage("system") }
+    for k in ["3 months", "1 year", "All", "Health over time", "Not enough data yet: one point is recorded per day.", "Period",
+              "%d days", "1 day", "%d months", "%d years", "%@ points in %@", "no new cycle", "+1 cycle", "+%d cycles",
+              "Health history unavailable: the ChargeKeeper service did not answer (restart it after an update)."] { assert(tr(k) != k, k) }
+    assert(tr("%@ points in %@", "−1,2", tr("%d months", 3)) == "−1,2 pt en 3 mois" && tr("+%d cycles", 14) == "14 cycles de plus")
+}
+
+func settingsSearchIgnoresAccentsCaseAndRequiresAllWords() {
+    let ids = { (q: String) in searchSettings(q).map(\.id) }
+    assert(ids("login") == [SettingsRowID.openAtLogin] && ids("connexion") == [.openAtLogin])
+    assert(ids("REVEIL") == [.catchUp] && ids("réveil") == ids("reveil"))
+    assert(ids("niveau veille") == [.sleepFreeze] && ids("login quit").isEmpty && ids("  ").isEmpty)
+}
+
+func settingsIndexIdsAreUnique() {
+    assert(Set(settingsIndex.map(\.id)).count == settingsIndex.count)
+}
+
+func everySettingsRowIDHasAnIndexEntry() {
+    assert(Set(settingsIndex.map(\.id)) == Set(SettingsRowID.allCases))
+}
+
+func settingsIndexIsTranslated() {
+    for e in settingsIndex { for k in [e.label, e.description].compactMap({ $0 }) { assert(french[k] != nil, k) } }
+}
+
+func logFileNameRoundTripsPerUtcDay() {
+    let logToday = logDay(d("2026-11-03T23:59:59Z"))
+    assert(logToday == logDay(d("2026-11-03T00:00:00Z")) && logToday == logDay(d("2026-11-04T00:00:00Z")) - 1)
+    assert(logFileName(day: logToday) == "chargekeeper-2026-11-03.log" && logFileDay("chargekeeper-2026-11-03.log") == logToday)
+}
+
+func foreignLogFileNamesAreRejected() {
+    for n in ["chargekeeper-2026-02-31.log", "chargekeeper-2026-11-3.log", "chargekeeper-2026-11-03.log.tmp", "other-2026-11-03.log",
+              "chargekeeper-2026-11-0３.log", "chargekeeper-+026-11-03.log"] { assert(logFileDay(n) == nil, n) }
+}
+
+func logFileExpiresAfterKeptWholeDays() {
+    let logToday = logDay(d("2026-11-03T12:00:00Z"))
+    assert(!logFileExpired(day: logToday, now: d("2026-11-04T23:59:59Z"), keepDays: 1))
+    assert(logFileExpired(day: logToday, now: d("2026-11-05T00:00:00Z"), keepDays: 1))
+    assert(!logFileExpired(day: logToday, now: d("2026-11-10T23:59:59Z"), keepDays: 7) && logFileExpired(day: logToday, now: d("2026-11-11T00:00:00Z"), keepDays: 7))
+}
+
+func logLineRoundTripsWithBreaksFlattened() {
+    let logEntry = LogLine(date: d("2026-11-03T08:33:47Z"), level: .warn, message: "socket: invalid request\nnext")
+    assert(logLineText(logEntry) == "2026-11-03T08:33:47Z warn socket: invalid request next\n")
+    assert(parseLogLine(logLineText(logEntry).dropLast()) == LogLine(date: logEntry.date, level: .warn, message: "socket: invalid request next"))
+}
+
+func foreignLogLinesAreRejected() {
+    assert(parseLogLine("2026-11-03T08:33:47Z 80%: Pause -> Discharging") == nil && parseLogLine("") == nil)
+}
+
+func logLevelsAreOrdered() {
+    assert(LogLevel.info < .warn && .warn < .error)
+}
+
+func configWithoutLogSettingsDecodesDefaults() {
+    var olderService = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Config(logEnabled: false, logDays: 30))) as! [String: Any]
+    olderService["logEnabled"] = nil; olderService["logDays"] = nil
+    assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: olderService)) == Config())
+    assert(try! JSONDecoder().decode(Config.self, from: JSONEncoder().encode(Config(logEnabled: false, logDays: 30))) == Config(logEnabled: false, logDays: 30))
+}
+
+let awakeNow = d("2026-11-20T14:30:00Z")
+
+func keepAwakeEndIsAbsoluteOrNever() {
+    assert(keepAwakeEnd(.m30, now: awakeNow) == d("2026-11-20T15:00:00Z") && keepAwakeEnd(.h4, now: awakeNow) == d("2026-11-20T18:30:00Z"))
+    assert(keepAwakeEnd(.untilOff, now: awakeNow) == .distantFuture)
+}
+
+func keepAwakeExpiresAtItsEnd() {
+    let awakeEnd = keepAwakeEnd(.h1, now: awakeNow)
+    assert(keepAwakeUntil(awakeEnd, now: awakeEnd.addingTimeInterval(-1), adapter: true, percent: 50, minBattery: 20) == awakeEnd)
+    assert(keepAwakeUntil(awakeEnd, now: awakeEnd, adapter: true, percent: 50, minBattery: 20) == nil, "a restart after the end finds it expired")
+    assert(keepAwakeUntil(nil, now: awakeNow, adapter: true, percent: 50, minBattery: 20) == nil)
+}
+
+func keepAwakeStopsOnBatteryBelowThreshold() {
+    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: false, percent: 20, minBattery: 20) == .distantFuture)
+    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: false, percent: 19, minBattery: 20) == nil)
+    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .distantFuture)
+}
+
+func lidClosedKeepAwakeAddsSleepDisabledReason() {
+    var sc = Config()
+    assert(!sleepDisabledWanted(sc, .hold(at: 80), state: .pause, adapter: true, keepAwake: true))
+    sc.keepAwakeWithLidClosed = true
+    assert(sleepDisabledWanted(sc, .hold(at: 80), state: .pause, adapter: false, keepAwake: true))
+    assert(!sleepDisabledWanted(sc, .hold(at: 80), state: .pause, adapter: true, keepAwake: false))
+    assert(sleepDisabledWanted(sc, .discharge, state: .discharging, adapter: true, keepAwake: false))
+    assert(!sleepDisabledWanted(sc, .discharge, state: .discharging, adapter: false, keepAwake: false))
+    sc.disableSleepUntilLimit = true
+    assert(sleepDisabledWanted(sc, .charge(to: 80), state: .charging, adapter: true, keepAwake: false))
+}
+
+func keepAwakeHistoryTexts() {
+    assert(historyText(HistoryEntry(event: .keepAwakeTimeUp)) == "Keep awake ended: time up")
+    assert(historyText(HistoryEntry(event: .keepAwakeLowBattery, percent: 19)) == "Keep awake turned off: battery at 19 %")
+    assert(historyText(HistoryEntry(event: .keepAwakeFailed)) == "Keep awake could not start: macOS refused to block sleep")
+}
+
+func keepAwakeBatteryThresholdIsClamped() {
+    assert(clampedKeepAwakeMinBattery(0) == 5 && clampedKeepAwakeMinBattery(5) == 5 && clampedKeepAwakeMinBattery(20) == 20)
+    assert(clampedKeepAwakeMinBattery(50) == 50 && clampedKeepAwakeMinBattery(51) == 50 && clampedKeepAwakeMinBattery(-3) == 5)
+}
+
+func keepAwakeSurvivesUpdateRestartOnly() {
+    assert(keepAwakeAtStart(.distantFuture, updateRestart: true) == .distantFuture)
+    assert(keepAwakeAtStart(.distantFuture, updateRestart: false) == nil && keepAwakeAtStart(nil, updateRestart: true) == nil)
+}
+
+func keepAwakeOffAndForeverSurviveEncoding() {
+    if case .keepAwake(nil)? = try? JSONDecoder().decode(Command.self, from: JSONEncoder().encode(Command.stopKeepAwake)) {} else { assert(false) }
+    var awakeRuntime = Runtime(); awakeRuntime.keepAwakeUntil = .distantFuture
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(awakeRuntime)) == awakeRuntime)
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(Runtime())).keepAwakeUntil == nil)
+}
+
+func strayDisableSleepIsWarned() {
+    assert(unexplainedSleepDisabled(systemSleepDisabled: true, serviceSleepDisabled: nil) && unexplainedSleepDisabled(systemSleepDisabled: true, serviceSleepDisabled: false))
+    assert(!unexplainedSleepDisabled(systemSleepDisabled: true, serviceSleepDisabled: true) && !unexplainedSleepDisabled(systemSleepDisabled: false, serviceSleepDisabled: nil))
+    assert(!unexplainedSleepDisabled(systemSleepDisabled: nil, serviceSleepDisabled: false) && !unexplainedSleepDisabled(systemSleepDisabled: false, serviceSleepDisabled: false))
+}
+
+func reenableSleepCommandRoundTrips() {
+    if case .reenableSleepIfNotWanted? = try? JSONDecoder().decode(Command.self, from: JSONEncoder().encode(Command.reenableSleepIfNotWanted)) {} else { assert(false) }
+}
+
+func straySleepWarningIsTranslated() {
+    for k in ["Sleep is disabled for no reason (another tool or left over from a stop)", "Turn Sleep Back On", "Run in Terminal:", "Copy"] {
+        assert(french[k] != nil, k)
+    }
+}
+
+func configWithoutKeepAwakeSettingsDecodesDefaults() {
+    var olderService = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
+    olderService["keepAwakeLidClosed"] = nil; olderService["keepAwakeMinBattery"] = nil
+    assert(try! JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: olderService)) == Config())
+    assert(Config().keepAwakeMinBattery == 20 && !Config().keepAwakeWithLidClosed)
+}
+
+func keepAwakeDurationOutsideListFailsDecode() {
+    assert((try? JSONDecoder().decode(Command.self, from: JSONSerialization.data(withJSONObject: ["keepAwake": ["_0": 45]]))) == nil)
+    if case .keepAwake(.h2)? = try? JSONDecoder().decode(Command.self, from: JSONEncoder().encode(Command.keepAwake(.h2))) {} else { assert(false) }
+}
+
+func menuWindowIsCenteredAndClampedOnAnyDisplay() {
+    let mainScreen = 0.0...1512, leftScreen = -1920.0...0, rightScreen = 1512.0...4072
+    assert(centeredMenuX(width: 320, under: 1000...1030, in: mainScreen, margin: 8) == 855)
+    assert(centeredMenuX(width: 320, under: 1480...1510, in: mainScreen, margin: 8) == 1184)
+    assert(centeredMenuX(width: 320, under: 20...50, in: mainScreen, margin: 8) == 8)
+    assert(centeredMenuX(width: 320, under: -900...(-870), in: leftScreen, margin: 8) == -1045)
+    assert(centeredMenuX(width: 320, under: -1915...(-1885), in: leftScreen, margin: 8) == -1912)
+    assert(centeredMenuX(width: 320, under: -40...(-10), in: leftScreen, margin: 8) == -328)
+    assert(centeredMenuX(width: 320, under: 1520...1550, in: rightScreen, margin: 8) == 1520)
+    assert(centeredMenuX(width: 320, under: 3000...3030, in: rightScreen, margin: 8) == 2855)
+    assert(centeredMenuX(width: 2000, under: 1000...1030, in: mainScreen, margin: 8) == 8)
+}
+
+let olderServiceConfigJSON = #"""
+{"limit":75,"autoDischarge":true,"idle":false,"idleRange":5,"heatProtect":false,"maxTemp":35,"led":"system","ledBlinkDischarge":false,\#
+"stopChargingDuringSleep":false,"disableSleepUntilLimit":false,"keepLimitWhenStopped":true,"catchUpMissedTasks":false,"tasks":[]}
+"""#
+
+func wireKeys<T: Encodable>(_ v: T) -> Set<String> {
+    Set((try! JSONSerialization.jsonObject(with: JSONEncoder().encode(v)) as! [String: Any]).keys)
+}
+
+func wireText(_ c: Command) -> String { String(decoding: try! JSONEncoder().encode(c), as: UTF8.self) }
+
+func decodedCommand(_ json: String) -> Command? { try? JSONDecoder().decode(Command.self, from: Data(json.utf8)) }
+
+func configFromOlderServiceUsesDefaults() {
+    var expected = Config()
+    expected.limit = 75
+    expected.drainAboveLimitOnAdapter = true
+    assert(try! JSONDecoder().decode(Config.self, from: Data(olderServiceConfigJSON.utf8)) == expected)
+}
+
+func statusFromOlderServiceDecodes() {
+    let json = #"""
+    {"config":\#(olderServiceConfigJSON),"runtime":{"discharge":false,"topUp":false,"heatBlocked":false,"idleRecharge":true,"state":"Pause",\#
+    "calibrationBefore":{"date":0,"maxCapacity":4200,"designCapacity":4800,"percent":80},"pastLimitSince":0},"percent":80,"adapter":true,\#
+    "adapterWatts":0,"systemWatts":5,"batteryWatts":-5,"nativeLimit":true,"sleepDisabled":false,\#
+    "history":[{"date":0,"text":"task setLimit (caught up)","event":"taskRun","action":"setLimit","late":true,"value":80}]}
+    """#
+    let s = try! JSONDecoder().decode(Status.self, from: Data(json.utf8))
+    assert(s.config.drainAboveLimitOnAdapter && s.runtime.isRefillingToLimit && s.runtime.macOSPastLimitSince == Date(timeIntervalSinceReferenceDate: 0))
+    assert(s.runtime.calibrationStartSnapshot?.fullChargeCapacityMAh == 4200 && s.runtime.calibrationStartSnapshot?.healthPercent == 87.5)
+    assert(s.batteryChargeWatts == -5 && s.batteryChargeMilliamps == nil && s.usbCOutputPorts == nil && s.battery == nil)
+    assert(s.systemSettingsChargeLimit == nil && s.healthHistory == nil && s.socHistory == nil)
+    assert(s.history[0].caughtUpOnWake == true && s.history[0].percent == 80)
+}
+
+func renamedFieldsKeepTheirWireKeys() {
+    assert(wireKeys(Config()).isSuperset(of: ["autoDischarge", "keepAwakeLidClosed"]))
+    var runtime = Runtime()
+    runtime.calibrationStartSnapshot = BatterySnapshot(date: at(0), percent: 50)
+    runtime.macOSPastLimitSince = at(0)
+    assert(wireKeys(runtime).isSuperset(of: ["idleRecharge", "calibrationBefore", "pastLimitSince"]))
+    let snapshot = BatterySnapshot(date: at(0), fullChargeCapacityMAh: 1, nominalCapacityMAh: 1, designCapacityMAh: 1, percent: 50)
+    assert(wireKeys(snapshot).isSuperset(of: ["maxCapacity", "nominalCapacity", "designCapacity"]))
+    assert(wireKeys(hp("2026-10-01T12:00:00Z", calibration: true)).isSuperset(of: ["maxCapacity", "nominalCapacity", "designCapacity", "calibration"]))
+    let entry = HistoryEntry(caughtUpOnWake: true, percent: 1, capacityBeforeMAh: 1, capacityAfterMAh: 1, healthBeforePercent: 1, healthAfterPercent: 1)
+    assert(wireKeys(entry).isSuperset(of: ["late", "value", "capacityBefore", "capacityAfter", "healthBefore", "healthAfter"]))
+    assert(wireKeys(PortPower(deviceName: "iPhone", watts: 1, negotiatedWatts: 1)) == ["name", "watts", "maxWatts"])
+    assert(wireKeys(SoCPowerPoint(date: at(0), averagePower: pw, samplingInterval: 1)) == ["date", "power", "interval"])
+    var status = healthStatus()
+    status.batteryChargeMilliamps = 1
+    status.usbCOutputPorts = []
+    status.systemSettingsChargeLimit = 80
+    assert(wireKeys(status).isSuperset(of: ["batteryWatts", "batteryAmperage", "ports", "appleChargeLimit"]))
+}
+
+func commandsKeepTheirWireNames() {
+    assert(wireText(.reenableSleepIfNotWanted) == #"{"resetSleep":{}}"#)
+    assert(wireText(.status(includePowerHistory: true)) == #"{"status":{"soc":true}}"#)
+    if case .reenableSleepIfNotWanted? = decodedCommand(#"{"resetSleep":{}}"#) {} else { assert(false) }
+    if case .status(includePowerHistory: true)? = decodedCommand(#"{"status":{"soc":true}}"#) {} else { assert(false) }
+}
+
+func statusRequestFromOldAppDecodes() {
+    if case .status(includePowerHistory: nil)? = decodedCommand(#"{"status":{}}"#) {} else { assert(false) }
+}
+
+func keepAwakeEndedFromOlderServiceSplitsOnBatteryLevel() {
+    func event(_ json: String) -> HistoryEvent? { try! JSONDecoder().decode(HistoryEntry.self, from: Data(json.utf8)).event }
+    assert(event(#"{"date":0,"text":"","event":"keepAwakeEnded"}"#) == .keepAwakeTimeUp)
+    assert(event(#"{"date":0,"text":"","event":"keepAwakeEnded","value":19}"#) == .keepAwakeLowBattery)
+    assert(String(decoding: try! JSONEncoder().encode(HistoryEntry(event: .keepAwakeTimeUp)), as: UTF8.self).contains(#""keepAwakeEnded""#))
+}
+
+func legacyInstallNamesUnchanged() {
+    assert(socketPath == "/var/run/jauge.sock" && logDir == "/Library/Application Support/Jauge/Logs")
+    assert(DarwinNotification.allCases.map(\.name) == ["com.vlor999.jauge.calibrationDone", "com.vlor999.jauge.heatProtect",
+                                                        "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached"])
+}
+
+func taskMergeKeepsNewestLastRunPerTask() {
+    let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+    let current = [
+        ScheduledTask(id: a, lastRun: at(200)), ScheduledTask(id: b, lastRun: at(100)),
+        ScheduledTask(id: c, lastRun: at(300)), ScheduledTask(id: d, lastRun: nil),
+    ]
+    let incoming = [
+        ScheduledTask(id: a, value: 60, lastRun: at(100)), ScheduledTask(id: b, lastRun: at(200)),
+        ScheduledTask(id: c, lastRun: nil), ScheduledTask(id: d, lastRun: at(50)), ScheduledTask(id: UUID(), lastRun: nil),
+    ]
+    let merged = tasksKeepingNewestLastRun(incoming, current: current)
+    assert(merged.map(\.lastRun) == [at(200), at(200), at(300), at(50), nil])
+    assert(merged.map(\.id) == incoming.map(\.id) && merged[0].value == 60)
+}
+
+func fileStat(_ type: mode_t, mode: mode_t, uid: uid_t = 0, links: nlink_t = 1) -> stat {
+    var st = stat()
+    st.st_mode = type | mode
+    st.st_uid = uid
+    st.st_nlink = links
+    return st
+}
+
+func logFileMustBeRootOwnedRegularWithOneLink() {
+    assert(isRootOwnedRegularFileWithoutHardLinks(fileStat(S_IFREG, mode: 0o644)))
+    assert(!isRootOwnedRegularFileWithoutHardLinks(fileStat(S_IFREG, mode: 0o644, uid: 501)))
+    assert(!isRootOwnedRegularFileWithoutHardLinks(fileStat(S_IFREG, mode: 0o644, links: 0)))
+    assert(!isRootOwnedRegularFileWithoutHardLinks(fileStat(S_IFREG, mode: 0o644, links: 2)))
+    assert(!isRootOwnedRegularFileWithoutHardLinks(fileStat(S_IFLNK, mode: 0o644)))
+    assert(!isRootOwnedRegularFileWithoutHardLinks(fileStat(S_IFDIR, mode: 0o755)))
+}
+
+func logFolderMustBeRootOwnedWithoutGroupOrOtherWrite() {
+    assert(isRootOwnedFolderWithoutGroupOrOtherWrite(fileStat(S_IFDIR, mode: 0o755)))
+    assert(!isRootOwnedFolderWithoutGroupOrOtherWrite(fileStat(S_IFDIR, mode: 0o755, uid: 501)))
+    assert(!isRootOwnedFolderWithoutGroupOrOtherWrite(fileStat(S_IFDIR, mode: 0o775)))
+    assert(!isRootOwnedFolderWithoutGroupOrOtherWrite(fileStat(S_IFDIR, mode: 0o757)))
+    assert(!isRootOwnedFolderWithoutGroupOrOtherWrite(fileStat(S_IFLNK, mode: 0o755)))
+    assert(!isRootOwnedFolderWithoutGroupOrOtherWrite(fileStat(S_IFREG, mode: 0o755)))
+}
+
+
+func serviceErrorsAreTranslatedAndDistinct() {
+    let notRunning = ClientError.unavailable.localizedDescription
+    let didNotAnswer = ClientError.closedWithoutReply.localizedDescription
+    for k in [notRunning, didNotAnswer] { assert(french[k] != nil, k) }
+    assert(notRunning != didNotAnswer)
+}
+
+func flowSideStacksSharesWithGaps() {
+    let side = FlowSideLayout(watts: [30, 10], totalHeight: 106, gap: 6)
+    assert(side.shares == [0.75, 0.25] && side.height == 100 && side.tops == [0, 81])
+}
+
+func singleFlowNodeFillsItsSide() {
+    let side = FlowSideLayout(watts: [7], totalHeight: 90, gap: 6)
+    assert(side.shares == [1] && side.height == 90 && side.tops == [0])
+}
+
+func flowBandsPairSourcesWithSinksInOrder() {
+    let bands = flowBands(from: FlowSideLayout(watts: [30, 10], totalHeight: 106, gap: 6), to: FlowSideLayout(watts: [10, 30], totalHeight: 106, gap: 6))
+    assert(bands == [FlowBand(source: 0, sink: 0, sourceTop: 0, sourceHeight: 25, sinkTop: 0, sinkHeight: 25),
+                     FlowBand(source: 0, sink: 1, sourceTop: 25, sourceHeight: 50, sinkTop: 31, sinkHeight: 50),
+                     FlowBand(source: 1, sink: 1, sourceTop: 81, sourceHeight: 25, sinkTop: 81, sinkHeight: 25)])
+}
+
+func oneFlowSinkTakesEveryBand() {
+    let bands = flowBands(from: FlowSideLayout(watts: [30, 10], totalHeight: 106, gap: 6), to: FlowSideLayout(watts: [40], totalHeight: 100, gap: 6))
+    assert(bands == [FlowBand(source: 0, sink: 0, sourceTop: 0, sourceHeight: 75, sinkTop: 0, sinkHeight: 75),
+                     FlowBand(source: 1, sink: 0, sourceTop: 81, sourceHeight: 25, sinkTop: 75, sinkHeight: 25)])
+}
+
+func noFlowSourceDrawsNoBand() {
+    let empty = FlowSideLayout(watts: [], totalHeight: 100, gap: 6)
+    assert(empty.shares.isEmpty && empty.tops.isEmpty)
+    assert(flowBands(from: empty, to: FlowSideLayout(watts: [5], totalHeight: 100, gap: 6)).isEmpty)
+}
+
+func flowBandUnderHalfAPointIsSkippedButKeepsItsRoom() {
+    let bands = flowBands(from: FlowSideLayout(watts: [1], totalHeight: 70, gap: 6), to: FlowSideLayout(watts: [1, 255], totalHeight: 70, gap: 6))
+    assert(bands == [FlowBand(source: 0, sink: 1, sourceTop: 0.2734375, sourceHeight: 69.7265625, sinkTop: 6.25, sinkHeight: 63.75)])
+}
+
+func flowBandIsKeptWhenEitherSideExceedsHalfAPoint() {
+    let atHalfAPoint = flowBands(from: FlowSideLayout(watts: [1, 127], totalHeight: 70, gap: 6), to: FlowSideLayout(watts: [128], totalHeight: 200, gap: 6))
+    assert(atHalfAPoint == [FlowBand(source: 0, sink: 0, sourceTop: 0, sourceHeight: 0.5, sinkTop: 0, sinkHeight: 1.5625),
+                            FlowBand(source: 1, sink: 0, sourceTop: 6.5, sourceHeight: 63.5, sinkTop: 1.5625, sinkHeight: 198.4375)])
+    let justAboveHalfAPoint = flowBands(from: FlowSideLayout(watts: [1, 127], totalHeight: 102, gap: 6), to: FlowSideLayout(watts: [128], totalHeight: 64, gap: 6))
+    assert(justAboveHalfAPoint == [FlowBand(source: 0, sink: 0, sourceTop: 0, sourceHeight: 0.75, sinkTop: 0, sinkHeight: 0.5),
+                                   FlowBand(source: 1, sink: 0, sourceTop: 6.75, sourceHeight: 95.25, sinkTop: 0.5, sinkHeight: 63.5)])
+}
+
+func flowSharesThatDoNotSumExactlyStillPairEveryNode() {
+    let bands = flowBands(from: FlowSideLayout(watts: [1, 1, 1], totalHeight: 112, gap: 6), to: FlowSideLayout(watts: [2, 1], totalHeight: 106, gap: 6))
+    assert(bands.map { [$0.source, $0.sink] } == [[0, 0], [1, 0], [2, 1]])
+    assert(zip(bands.map(\.sinkTop), [0, 100.0 / 3, 72.666_666_666_666_67]).allSatisfy { abs($0 - $1) < 1e-9 })
+    let subUlpRemainders = flowBands(from: FlowSideLayout(watts: [1, 2, 3], totalHeight: 112, gap: 6), to: FlowSideLayout(watts: [1, 1], totalHeight: 106, gap: 6))
+    assert(subUlpRemainders.map { [$0.source, $0.sink] } == [[0, 0], [1, 0], [2, 1]] && subUlpRemainders.last?.sourceTop == 61.99999999999999)
+}
+
+func roundedToMillipoints(_ values: [Double]) -> [Double] { values.map { ($0 * 1000).rounded() / 1000 } }
+
+func thinFlowNodeKeepsTheMinimumHeight() {
+    let side = FlowSideLayout(watts: [1, 99], totalHeight: 106, gap: 6, minNodeHeight: 8)
+    assert(roundedToMillipoints(side.heights) == [8, 92] && roundedToMillipoints(side.tops) == [0, 14])
+    let even = FlowSideLayout(watts: [1, 1], totalHeight: 106, gap: 6, minNodeHeight: 8)
+    assert(even.heights == [50, 50] && even.tops == [0, 56])
+    assert(FlowSideLayout(watts: [0, 1], totalHeight: 106, gap: 6, minNodeHeight: 8).heights == [8, 92])
+    assert(FlowSideLayout(watts: [1, 9.2, 89.8], totalHeight: 100, gap: 6, minNodeHeight: 8).heights == [8, 8, 72])
+}
+
+func crowdedFlowSideKeepsHalfItsHeightProportional() {
+    let side = FlowSideLayout(watts: [1, 1, 1, 1, 12], totalHeight: 64, gap: 6, minNodeHeight: 8)
+    assert(side.heights == [4, 4, 4, 4, 24])
+}
+
+func thinFlowNodeBandsFillItsBar() {
+    let bands = flowBands(from: FlowSideLayout(watts: [1, 99], totalHeight: 106, gap: 6, minNodeHeight: 8), to: FlowSideLayout(watts: [100], totalHeight: 100, gap: 6, minNodeHeight: 8))
+    assert(roundedToMillipoints(bands.map(\.sourceHeight)) == [8, 92] && roundedToMillipoints(bands.map(\.sourceTop)) == [0, 14])
+    assert(roundedToMillipoints(bands.map(\.sinkHeight)) == [1, 99])
+}
+
+func thinFlowSinkBandsFillItsBar() {
+    let sink = FlowSideLayout(watts: [30, 0.3, 59.7], totalHeight: 110, gap: 6, minNodeHeight: 8)
+    let intoThinSink = flowBands(from: FlowSideLayout(watts: [90], totalHeight: 110, gap: 6, minNodeHeight: 8), to: sink).filter { $0.sink == 1 }
+    assert(intoThinSink.count == 1 && roundedToMillipoints([intoThinSink[0].sinkTop, intoThinSink[0].sinkHeight]) == roundedToMillipoints([sink.tops[1], 8]))
+    let raisedFirstSink = flowBands(from: FlowSideLayout(watts: [70, 5], totalHeight: 110, gap: 6, minNodeHeight: 8),
+                                    to: FlowSideLayout(watts: [0.4, 12.6, 61], totalHeight: 110, gap: 6, minNodeHeight: 8))
+    assert(roundedToMillipoints([raisedFirstSink.filter { $0.sink == 0 }.map(\.sinkHeight).reduce(0, +)]) == [8])
+}
+
+func flowCrestStartsBeforeTheSourceAndWrapsEachPeriod() {
+    assert(flowCrest(phaseSeconds: 0, fromX: 0, toX: 100) == FlowCrest(centerX: -15, halfWidth: 25))
+    assert(flowCrest(phaseSeconds: 1.4, fromX: 0, toX: 100) == FlowCrest(centerX: -15, halfWidth: 25))
+    let midCycle = flowCrest(phaseSeconds: 0.7, fromX: 92, toX: 292)
+    assert(abs(midCycle.centerX - 192) < 1e-9 && midCycle.halfWidth == 50)
+}
+
+let checks: [() -> Void] = [
+    aboveLimitHoldsBelowLimitCharges,
+    manualDischargeStopsAtLimit,
+    drainAboveLimitOnAdapterDrainsThenHolds,
+    idleRangeKeepsPauseUntilBelowRange,
+    topUpChargesTo100AndClearsOnUnplug,
+    heatProtectBlocksThenRechecksAfterHeatWindow,
+    calibrationRunsFullCycle,
+    calibrationFinishedOnlyWhenRestEnds,
+    calibrationNoticeSeedsThenNotifiesOncePerResult,
+    calibrationSummaryShowsBeforeAfterHealth,
+    heatNoticeOncePerEpisode,
+    heatNoticeStillSentAfterLimitNotice,
+    limitNoticeOncePerChargingSession,
+    unplugResetsLimitNotice,
+    limitChangeRearmsLimitNotice,
+    firstTickAfterRestartGivesNoLimitNotice,
+    historyEventsRenderInEnglish,
+    legacyHistoryTextMapsToEvents,
+    unknownHistoryEventFallsBackToText,
+    olderAppsReadHistoryText,
+    historyRendersInFrench,
+    localeFollowsTextLanguageKeepsRegion,
+    numbersDatesAndDurationsFollowFrench,
+    menuAndNotificationStringsAreTranslated,
+    everyHistoryTemplateAndBannerHasFrench,
+    timeToTargetFromCurrentAndCapacity,
+    timeToTargetIsAtLeastOneMinute,
+    timeToTargetIsNilWhenReachedIdleWrongWayOrNoCapacity,
+    timeToTargetIsNilOver24Hours,
+    calibrationProgressReportsStepAndTarget,
+    calibrationRestReportsTimeLeft,
+    calibrationNeedsAdapterInChargingAndRestPhasesOnly,
+    adapterNoticeOnFirstTickAfterRestart,
+    adapterNoticeOncePerWaitAcrossRestAndRecharge,
+    adapterNoticeRateLimitedAcrossShortUnplugs,
+    rateLimitedWaitStartsItsOwnReminderTimer,
+    adapterNoticeRemindsOnceAfterReminderDelay,
+    adapterNoticeOnlyInPhasesNeedingAdapter,
+    calibrationRestCountsOnlyOnAdapter,
+    unpluggedCalibrationRestLeavesRuntimeUnchanged,
+    calibrationRestBelow100RechargesFirst,
+    calibrationRestWithoutStartBeginsOnAdapter,
+    nativeLimitRoundingIsNotAnEpisode,
+    aboveLimitWhileNotChargingIsNotAnEpisode,
+    pastLimitEpisodeStartsOnceAndEndsWhenLevelIsBack,
+    pastLimitEpisodeReportsHeldLevel,
+    unplugEndsPastLimitEpisode,
+    modesThatChargeOnPurposeAreNotPastLimitEpisodes,
+    pastLimitEpisodeWhileDrainingUsesWattsWhenNoAmperage,
+    failedOwnActionIsNotBlamedOnMacOS,
+    noPastLimitEpisodeOnTheTickThatChangesMode,
+    noPastLimitEpisodeOnModeChangeViaDischargeTo,
+    systemSettingsChargeLimitCountsOnlyWhenEnabledIn50to99,
+    ledShowsGreenAtLimitAndBlinksOrangeWhenDischarging,
+    monthlyOn31stSkipsShortMonths,
+    weekdaysSkipWeekends,
+    longRunningRepeatsGiveTheirLatestOccurrence,
+    oneOffTaskOccursAtItsStart,
+    macWattsIsLoadMinusPortsUnlessPortsExceedLoad,
+    powerHistoryDropsPointsOutsideWindow,
+    powerHistoryDropsPointsDatedAfterTheNewOne,
+    currentPowerIsNewestWhileFresh,
+    currentPowerLastsTwoOwnIntervals,
+    powerGapOverTwoIntervalsSplitsCurve,
+    intervalChangeRestartGapDoesNotSplit,
+    realGapAfterIntervalChangeStillSplits,
+    appRefreshFollowsShortPowerIntervalElsePollInterval,
+    powermetricsArgumentsFixedExceptIntervalMs,
+    powerIntervalDefaultsToFiveSeconds,
+    powerIntervalDecodesListedValues,
+    powerIntervalOutsideListFailsDecode,
+    replyOmitsStalePowerPoints,
+    powermetricsStreamTakesNulTerminatedSamplesKeepsTail,
+    oversizedPowermetricsTailIsDropped,
+    powermetricsSampleConvertsMillijoulesOverElapsedToWatts,
+    powerFallsBackToDefaultIntervalWithoutElapsed,
+    malformedPowermetricsSampleIsRejected,
+    statusSocFlagIsOptionalBothWays,
+    statusWithoutSocHistoryDecodesNil,
+    powerFlowLabelsSpreadWithinHeight,
+    deviceIconMatchesAppleNamesElseGeneric,
+    healthSampleNeedsBothCapacities,
+    healthSampleDueOncePerCalendarDay,
+    healthSeriesThinsToWeeklyAfterDailyKeepDays,
+    healthSeriesCapDropsDailyBeforeCalibration,
+    healthSeriesRefusesFutureDatedPoints,
+    thinningCutoffUsesNowNotInsertedPoint,
+    calibrationPointReplacesDailyPointOfSameTick,
+    healthHistoryRequestRoundTrips,
+    healthHistoryRidesOnlyInItsReply,
+    olderHealthPayloadsDecode,
+    healthRangeStartsThreeMonthsOrOneYearBack,
+    healthChangeNeedsTwoPointsAndBothCycleCounts,
+    healthSpanPicksDaysMonthsOrYears,
+    healthChartStringsAreTranslated,
+    settingsSearchIgnoresAccentsCaseAndRequiresAllWords,
+    settingsIndexIdsAreUnique,
+    everySettingsRowIDHasAnIndexEntry,
+    settingsIndexIsTranslated,
+    logFileNameRoundTripsPerUtcDay,
+    foreignLogFileNamesAreRejected,
+    logFileExpiresAfterKeptWholeDays,
+    logLineRoundTripsWithBreaksFlattened,
+    foreignLogLinesAreRejected,
+    logLevelsAreOrdered,
+    configWithoutLogSettingsDecodesDefaults,
+    keepAwakeEndIsAbsoluteOrNever,
+    keepAwakeExpiresAtItsEnd,
+    keepAwakeStopsOnBatteryBelowThreshold,
+    lidClosedKeepAwakeAddsSleepDisabledReason,
+    keepAwakeHistoryTexts,
+    keepAwakeBatteryThresholdIsClamped,
+    keepAwakeSurvivesUpdateRestartOnly,
+    keepAwakeOffAndForeverSurviveEncoding,
+    strayDisableSleepIsWarned,
+    reenableSleepCommandRoundTrips,
+    straySleepWarningIsTranslated,
+    configWithoutKeepAwakeSettingsDecodesDefaults,
+    keepAwakeDurationOutsideListFailsDecode,
+    menuWindowIsCenteredAndClampedOnAnyDisplay,
+    configFromOlderServiceUsesDefaults,
+    statusFromOlderServiceDecodes,
+    renamedFieldsKeepTheirWireKeys,
+    healthSampleCalibrationFlagSurvivesEncoding,
+    commandsKeepTheirWireNames,
+    statusRequestFromOldAppDecodes,
+    keepAwakeEndedFromOlderServiceSplitsOnBatteryLevel,
+    legacyInstallNamesUnchanged,
+    numberUsesTheLanguageDecimalSeparatorWithoutGrouping,
+    celsiusShowsOneDecimalOrDashesWhenUnknown,
+    wattsShowOneDecimal,
+    dateTimeShowsAbbreviatedDateAndShortTime,
+    approxDurationRoundsToMinutesThenHoursAndMinutes,
+    taskMergeKeepsNewestLastRunPerTask,
+    logFileMustBeRootOwnedRegularWithOneLink,
+    logFolderMustBeRootOwnedWithoutGroupOrOtherWrite,
+    serviceErrorsAreTranslatedAndDistinct,
+    flowSideStacksSharesWithGaps,
+    singleFlowNodeFillsItsSide,
+    flowBandsPairSourcesWithSinksInOrder,
+    oneFlowSinkTakesEveryBand,
+    noFlowSourceDrawsNoBand,
+    flowBandUnderHalfAPointIsSkippedButKeepsItsRoom,
+    flowBandIsKeptWhenEitherSideExceedsHalfAPoint,
+    flowSharesThatDoNotSumExactlyStillPairEveryNode,
+    flowCrestStartsBeforeTheSourceAndWrapsEachPeriod,
+    firstPowerFlowLabelsStayInsideChart,
+    crowdedPowerFlowLabelsOverlapEvenlyWithinHeight,
+    thinFlowNodeKeepsTheMinimumHeight,
+    crowdedFlowSideKeepsHalfItsHeightProportional,
+    thinFlowNodeBandsFillItsBar,
+    thinFlowSinkBandsFillItsBar,
+    timeToFullFromBelowTaperAddsTheTaper,
+    timeToFullFromAboveTaperFollowsTheFallingCurrent,
+    timeToLimitInsideTaperStopsAtTheLimit,
+]
+for check in checks { check() }
 print("logic ok")

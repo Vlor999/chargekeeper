@@ -1,20 +1,19 @@
 import SwiftUI
 
 private struct SettingsTargetKey: EnvironmentKey {
-    static let defaultValue: String? = nil
+    static let defaultValue: SettingsRowID? = nil
 }
 
 extension EnvironmentValues {
-    /// Id of the search result picked in the sidebar.
-    var settingsTarget: String? {
+    var pickedSearchResultID: SettingsRowID? {
         get { self[SettingsTargetKey.self] }
         set { self[SettingsTargetKey.self] = newValue }
     }
 }
 
 private struct SettingsRow: ViewModifier {
-    let id: String
-    @Environment(\.settingsTarget) private var target
+    let id: SettingsRowID
+    @Environment(\.pickedSearchResultID) private var target
 
     func body(content: Content) -> some View {
         content
@@ -24,6 +23,5 @@ private struct SettingsRow: ViewModifier {
 }
 
 extension View {
-    /// Scroll anchor and highlight of the settings row with this `SettingsEntry` id.
-    func settingsRow(_ id: String) -> some View { modifier(SettingsRow(id: id)) }
+    func searchResultAnchor(_ id: SettingsRowID) -> some View { modifier(SettingsRow(id: id)) }
 }

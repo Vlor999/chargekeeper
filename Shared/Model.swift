@@ -1,55 +1,5 @@
 import Foundation
 
-// Internal names (socket, state dir, bundle ids, daemon label) keep the former name Jauge so existing installs keep working.
-let socketPath = "/var/run/jauge.sock"
-/// Darwin notification posted by the service when a calibration finishes.
-let calibrationDoneNotification = "com.vlor999.jauge.calibrationDone"
-/// Posted when heat protection pauses charging, once per heat episode.
-let heatProtectNotification = "com.vlor999.jauge.heatProtect"
-/// Posted when a calibration phase starts waiting for the adapter (at most once per 10 min), and once more after 1 h of waiting.
-let calibrationNeedsAdapterNotification = "com.vlor999.jauge.calibrationNeedsAdapter"
-/// Posted when the battery level reaches the charge limit, once per charging session.
-let limitReachedNotification = "com.vlor999.jauge.limitReached"
-/// Battery health series: one point per day for this many days, one per week before.
-let healthDailyDays = 180
-/// Battery health series cap: about 7 years at one point per week, ~100 bytes each in state.json (~52 KB).
-let healthMaxSamples = 520
-/// Diagnostic log: one file per UTC day, written by the service (root, 0644 in a root-owned 0755 folder), read by the app.
-let logDir = "/Library/Application Support/Jauge/Logs"
-let logFilePrefix = "chargekeeper-"
-let logFileExtension = ".log"
-/// Days kept, counted in whole UTC days; the user picks within this range.
-let logDaysRange = 1...90
-let logDaysDefault = 7
-/// One day's file stops growing at this size: later entries of that day are dropped after one notice line.
-let logMaxFileBytes = 5 * 1024 * 1024
-/// Room left above the cap for the notice line.
-let logFullReserveBytes = 1024
-/// CPU, GPU and Neural Engine power: powermetrics runs as long as the service, at the interval set in Settings (5 s by
-/// default, or off), even with no window open (deliberate exception: the CPU and Neural Engine energy counters only move
-/// while powermetrics samples them). Its arguments come from `powermetricsArguments(_:)`, fixed per `PowerInterval`.
-let powermetricsPath = "/usr/bin/powermetrics"
-/// Sampling period of a point from a service older than `SoCPowerPoint.interval`, and of a sample lacking its own elapsed time.
-let powermetricsInterval: TimeInterval = 5
-/// The app's status refresh while a window is open, at most this long apart; shorter when the power interval is.
-let appPollInterval: TimeInterval = 2
-/// Power history kept by the service in memory, whatever the interval: 300 points at 1 s, 10 at 30 s.
-let socHistoryWindow: TimeInterval = 5 * 60
-/// Samples missed, as a multiple of the sampling interval: a newest point older than this is no longer the current
-/// value, and a longer gap between two points (sleep, powermetrics restart) splits the curve (`powerMaxGap`).
-let socMaxGapIntervals: TimeInterval = 2
-/// Across an interval change, powermetrics restarts: its first sample came 11.5 s after the last 1 s point when switching
-/// to 5 s (M4 Pro), about two new intervals. The gap there may reach the old interval, two new ones and this slack.
-let socRestartSlack: TimeInterval = 5
-/// After powermetrics fails or exits on its own, the service waits this long before starting it again.
-let socRetryDelay: TimeInterval = 60
-/// One sample is a few KB: a partial sample past this size is dropped.
-let socMaxSampleBytes = 256 * 1024
-/// powermetrics still running this long after SIGTERM gets SIGKILL.
-let socKillGrace: TimeInterval = 5
-/// Unreadable samples are logged at most once per this period.
-let socWarnInterval: TimeInterval = 10 * 60
-
 enum ChargeState: String, Codable {
     case charging = "Charging", pause = "Pause", idle = "Idle", discharging = "Discharging"
     case topup = "FullCharge", heatProtect = "HeatProtect", calibration = "Calibration", exit = "Exit"
@@ -59,15 +9,23 @@ enum CalibrationPhase: String, Codable, CaseIterable {
     case chargeFull, dischargeTo10, rechargeFull, hold, returnToLimit
 }
 
-/// Diagnostic log levels, least to most severe.
 enum LogLevel: String, CaseIterable, Comparable {
     case info, warn, error
-    static func < (a: LogLevel, b: LogLevel) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
+
+    var severity: Int {
+        switch self {
+        case .info: return 0
+        case .warn: return 1
+        case .error: return 2
+        }
+    }
+
+    static func < (a: LogLevel, b: LogLevel) -> Bool { a.severity < b.severity }
 }
 
-/// powermetrics sampling interval chosen in Settings, in seconds; `off` stops powermetrics. A closed list: a socket
-/// request with any other value fails to decode, so no free number reaches powermetrics' arguments.
 enum PowerInterval: Int, Codable, CaseIterable { case off = 0, s1 = 1, s2 = 2, s5 = 5, s10 = 10, s30 = 30 }
+
+enum KeepAwakeDuration: Int, Codable, CaseIterable { case m30 = 30, h1 = 60, h2 = 120, h4 = 240, untilOff = 0 }
 
 enum LEDColor: String, Codable, CaseIterable { case system, off, green, orange, orangeBlink }
 
@@ -93,58 +51,68 @@ struct ScheduledTask: Codable, Identifiable, Hashable {
 enum HistoryEvent: String, Codable {
     case calibrationStarted, calibrationStopped, calibrationPhase, calibrationDone, calibrationEnded
     case taskRun, taskSkipped, limitChanged, heatProtect, calibrationNeedsAdapter, chargedPastLimit
+    case keepAwakeTimeUp = "keepAwakeEnded"
+    case keepAwakeLowBattery
+    case keepAwakeFailed
 }
 
-/// One history line. The app renders `event` and its parameters in the UI language; `text` is the English
-/// rendering, kept for older apps and for entries written by an older service (free text only).
 struct HistoryEntry: Codable, Hashable {
     var date: Date
     var text: String
     var event: HistoryEvent?
     var phase: CalibrationPhase?
     var action: TaskAction?
-    var late: Bool?  // task run after its time (caught up on wake)
-    var value: Int?  // task value or new charge limit, in %
+    var caughtUpOnWake: Bool?
+    var percent: Int?
     var temperature: Double?
-    var capacityBefore: Int?, capacityAfter: Int?  // mAh
-    var healthBefore: Double?, healthAfter: Double?  // %
+    var capacityBeforeMAh: Int?, capacityAfterMAh: Int?
+    var healthBeforePercent: Double?, healthAfterPercent: Double?
     var cycles: Int?
 
     init(date: Date = Date(), text: String = "", event: HistoryEvent? = nil, phase: CalibrationPhase? = nil, action: TaskAction? = nil,
-         late: Bool? = nil, value: Int? = nil, temperature: Double? = nil, capacityBefore: Int? = nil, capacityAfter: Int? = nil,
-         healthBefore: Double? = nil, healthAfter: Double? = nil, cycles: Int? = nil) {
-        (self.date, self.text, self.event, self.phase, self.action, self.late, self.value, self.temperature) =
-            (date, text, event, phase, action, late, value, temperature)
-        (self.capacityBefore, self.capacityAfter, self.healthBefore, self.healthAfter, self.cycles) =
-            (capacityBefore, capacityAfter, healthBefore, healthAfter, cycles)
+         caughtUpOnWake: Bool? = nil, percent: Int? = nil, temperature: Double? = nil, capacityBeforeMAh: Int? = nil,
+         capacityAfterMAh: Int? = nil, healthBeforePercent: Double? = nil, healthAfterPercent: Double? = nil, cycles: Int? = nil) {
+        (self.date, self.text, self.event, self.phase, self.action, self.caughtUpOnWake, self.percent, self.temperature) =
+            (date, text, event, phase, action, caughtUpOnWake, percent, temperature)
+        (self.capacityBeforeMAh, self.capacityAfterMAh, self.healthBeforePercent, self.healthAfterPercent, self.cycles) =
+            (capacityBeforeMAh, capacityAfterMAh, healthBeforePercent, healthAfterPercent, cycles)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case date, text, event, phase, action, late, value, temperature, capacityBefore, capacityAfter, healthBefore, healthAfter, cycles
+        case date, text, event, phase, action, temperature, cycles
+        case caughtUpOnWake = "late", percent = "value"
+        case capacityBeforeMAh = "capacityBefore", capacityAfterMAh = "capacityAfter"
+        case healthBeforePercent = "healthBefore", healthAfterPercent = "healthAfter"
     }
 
-    /// Lenient: an event or value unknown to this build (newer service) falls back to the text instead of failing the whole Status.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         date = try c.decode(Date.self, forKey: .date)
         text = try c.decode(String.self, forKey: .text)
-        event = try? c.decodeIfPresent(HistoryEvent.self, forKey: .event)
-        phase = try? c.decodeIfPresent(CalibrationPhase.self, forKey: .phase)
-        action = try? c.decodeIfPresent(TaskAction.self, forKey: .action)
-        late = try? c.decodeIfPresent(Bool.self, forKey: .late)
-        value = try? c.decodeIfPresent(Int.self, forKey: .value)
-        temperature = try? c.decodeIfPresent(Double.self, forKey: .temperature)
-        capacityBefore = try? c.decodeIfPresent(Int.self, forKey: .capacityBefore)
-        capacityAfter = try? c.decodeIfPresent(Int.self, forKey: .capacityAfter)
-        healthBefore = try? c.decodeIfPresent(Double.self, forKey: .healthBefore)
-        healthAfter = try? c.decodeIfPresent(Double.self, forKey: .healthAfter)
-        cycles = try? c.decodeIfPresent(Int.self, forKey: .cycles)
+        event = c.decodeIfKnownToThisBuild(HistoryEvent.self, forKey: .event)
+        phase = c.decodeIfKnownToThisBuild(CalibrationPhase.self, forKey: .phase)
+        action = c.decodeIfKnownToThisBuild(TaskAction.self, forKey: .action)
+        caughtUpOnWake = c.decodeIfKnownToThisBuild(Bool.self, forKey: .caughtUpOnWake)
+        percent = c.decodeIfKnownToThisBuild(Int.self, forKey: .percent)
+        temperature = c.decodeIfKnownToThisBuild(Double.self, forKey: .temperature)
+        capacityBeforeMAh = c.decodeIfKnownToThisBuild(Int.self, forKey: .capacityBeforeMAh)
+        capacityAfterMAh = c.decodeIfKnownToThisBuild(Int.self, forKey: .capacityAfterMAh)
+        healthBeforePercent = c.decodeIfKnownToThisBuild(Double.self, forKey: .healthBeforePercent)
+        healthAfterPercent = c.decodeIfKnownToThisBuild(Double.self, forKey: .healthAfterPercent)
+        cycles = c.decodeIfKnownToThisBuild(Int.self, forKey: .cycles)
+        if event == .keepAwakeTimeUp && percent != nil { event = .keepAwakeLowBattery }
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func decodeIfKnownToThisBuild<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
+        try? decodeIfPresent(type, forKey: key)
     }
 }
 
 struct Config: Codable, Equatable {
     var limit = 80
-    var autoDischarge = false  // drain to limit whenever above it, even plugged in
+    var drainAboveLimitOnAdapter = false
     var idle = false
     var idleRange = 5
     var heatProtect = false
@@ -157,16 +125,24 @@ struct Config: Codable, Equatable {
     var catchUpMissedTasks = false
     var tasks: [ScheduledTask] = []
     var logEnabled = true
-    var logDays = logDaysDefault
+    var logDays = logRetentionDaysDefault
     var powerInterval = PowerInterval.s5
+    var keepAwakeWithLidClosed = false
+    var keepAwakeMinBattery = keepAwakeMinBatteryPercentDefault
+
+    private enum CodingKeys: String, CodingKey {
+        case limit, idle, idleRange, heatProtect, maxTemp, led, ledBlinkDischarge, stopChargingDuringSleep, disableSleepUntilLimit
+        case keepLimitWhenStopped, catchUpMissedTasks, tasks, logEnabled, logDays, powerInterval, keepAwakeMinBattery
+        case drainAboveLimitOnAdapter = "autoDischarge", keepAwakeWithLidClosed = "keepAwakeLidClosed"
+    }
 }
 
 extension Config {
-    /// Lenient for the log and power interval fields only: a service older than them sends a config without them.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallbackForOlderService = Config()
         limit = try c.decode(Int.self, forKey: .limit)
-        autoDischarge = try c.decode(Bool.self, forKey: .autoDischarge)
+        drainAboveLimitOnAdapter = try c.decode(Bool.self, forKey: .drainAboveLimitOnAdapter)
         idle = try c.decode(Bool.self, forKey: .idle)
         idleRange = try c.decode(Int.self, forKey: .idleRange)
         heatProtect = try c.decode(Bool.self, forKey: .heatProtect)
@@ -178,13 +154,14 @@ extension Config {
         keepLimitWhenStopped = try c.decode(Bool.self, forKey: .keepLimitWhenStopped)
         catchUpMissedTasks = try c.decode(Bool.self, forKey: .catchUpMissedTasks)
         tasks = try c.decode([ScheduledTask].self, forKey: .tasks)
-        logEnabled = try c.decodeIfPresent(Bool.self, forKey: .logEnabled) ?? true
-        logDays = try c.decodeIfPresent(Int.self, forKey: .logDays) ?? logDaysDefault
-        powerInterval = try c.decodeIfPresent(PowerInterval.self, forKey: .powerInterval) ?? .s5
+        logEnabled = try c.decodeIfPresent(Bool.self, forKey: .logEnabled) ?? fallbackForOlderService.logEnabled
+        logDays = try c.decodeIfPresent(Int.self, forKey: .logDays) ?? fallbackForOlderService.logDays
+        powerInterval = try c.decodeIfPresent(PowerInterval.self, forKey: .powerInterval) ?? fallbackForOlderService.powerInterval
+        keepAwakeWithLidClosed = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeWithLidClosed) ?? fallbackForOlderService.keepAwakeWithLidClosed
+        keepAwakeMinBattery = try c.decodeIfPresent(Int.self, forKey: .keepAwakeMinBattery) ?? fallbackForOlderService.keepAwakeMinBattery
     }
 }
 
-/// Daemon-owned state that survives restarts (calibration in progress, one-shot modes).
 struct Runtime: Codable, Equatable {
     var discharge = false
     var topUp = false
@@ -193,47 +170,77 @@ struct Runtime: Codable, Equatable {
     var ledOverride: LEDColor?
     var holdLevel: Int?
     var heatBlocked = false
-    var idleRecharge = false  // dropped below idle range: charge back up to limit
+    var isRefillingToLimit = false
     var heatSince: Date?
     var state: ChargeState = .charging
-    var calibrationBefore: BatterySnapshot?  // taken when the running calibration started
-    var pastLimitSince: Date?  // macOS charging past the limit against the service (gauge recalibration or other override)
+    var calibrationStartSnapshot: BatterySnapshot?
+    var macOSPastLimitSince: Date?
+    // ponytail: `.distantFuture` stands for "until turned off" (https://github.com/Vlor999/chargekeeper/issues/56)
+    var keepAwakeUntil: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil
+        case isRefillingToLimit = "idleRecharge", calibrationStartSnapshot = "calibrationBefore", macOSPastLimitSince = "pastLimitSince"
+    }
 }
 
-/// Battery wear at one point in time. Capacities in mAh.
 struct BatterySnapshot: Codable, Equatable {
     var date: Date
-    var maxCapacity: Int?  // full charge capacity learned by the gauge (AppleRawMaxCapacity)
-    var nominalCapacity: Int?
-    var designCapacity: Int?
+    var fullChargeCapacityMAh: Int?
+    var nominalCapacityMAh: Int?
+    var designCapacityMAh: Int?
     var cycleCount: Int?
     var temperature: Double?
     var percent: Int
 
-    /// Full charge capacity over design capacity, in %.
-    var health: Double? { ratio(maxCapacity) }
-    /// Nominal capacity over design capacity, in %: close to the macOS "Maximum Capacity".
-    var nominalHealth: Double? { ratio(nominalCapacity) }
+    var healthPercent: Double? { percentOfDesign(fullChargeCapacityMAh) }
+    var nominalHealthPercent: Double? { percentOfDesign(nominalCapacityMAh) }
 
-    private func ratio(_ v: Int?) -> Double? {
-        guard let v, let d = designCapacity, d > 0 else { return nil }
-        return Double(v) * 100 / Double(d)
+    private func percentOfDesign(_ capacityMAh: Int?) -> Double? {
+        guard let capacityMAh, let d = designCapacityMAh, d > 0 else { return nil }
+        return percentOfDesignCapacity(capacityMAh, designCapacityMAh: d)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case date, cycleCount, temperature, percent
+        case fullChargeCapacityMAh = "maxCapacity", nominalCapacityMAh = "nominalCapacity", designCapacityMAh = "designCapacity"
     }
 }
 
-/// One point of the battery health series: one per day, plus one per calibration result. Capacities in mAh.
 struct HealthSample: Codable, Equatable {
     var date: Date
-    var maxCapacity: Int
-    var nominalCapacity: Int?
-    var designCapacity: Int
+    var fullChargeCapacityMAh: Int
+    var nominalCapacityMAh: Int?
+    var designCapacityMAh: Int
     var cycleCount: Int?
-    var calibration: Bool?  // taken when a calibration finished
+    var fromCalibration: Bool
 
-    /// Full charge capacity over design capacity, in %.
-    var health: Double { Double(maxCapacity) * 100 / Double(max(designCapacity, 1)) }
-    /// Nominal capacity over design capacity, in %.
-    var nominalHealth: Double? { nominalCapacity.map { Double($0) * 100 / Double(max(designCapacity, 1)) } }
+    var healthPercent: Double { percentOfDesignCapacity(fullChargeCapacityMAh, designCapacityMAh: max(designCapacityMAh, 1)) }
+    var nominalHealthPercent: Double? {
+        nominalCapacityMAh.map { percentOfDesignCapacity($0, designCapacityMAh: max(designCapacityMAh, 1)) }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case date, cycleCount
+        case fullChargeCapacityMAh = "maxCapacity", nominalCapacityMAh = "nominalCapacity", designCapacityMAh = "designCapacity"
+        case fromCalibration = "calibration"
+    }
+}
+
+extension HealthSample {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(date: try c.decode(Date.self, forKey: .date),
+                  fullChargeCapacityMAh: try c.decode(Int.self, forKey: .fullChargeCapacityMAh),
+                  nominalCapacityMAh: try c.decodeIfPresent(Int.self, forKey: .nominalCapacityMAh),
+                  designCapacityMAh: try c.decode(Int.self, forKey: .designCapacityMAh),
+                  cycleCount: try c.decodeIfPresent(Int.self, forKey: .cycleCount),
+                  fromCalibration: try c.decodeIfPresent(Bool.self, forKey: .fromCalibration) ?? false)
+    }
+}
+
+private func percentOfDesignCapacity(_ capacityMAh: Int, designCapacityMAh: Int) -> Double {
+    Double(capacityMAh) * 100 / Double(designCapacityMAh)
 }
 
 struct CalibrationResult: Codable, Equatable {
@@ -244,23 +251,33 @@ struct CalibrationResult: Codable, Equatable {
 }
 
 struct PortPower: Codable {
-    var name: String?  // USB device plugged straight into the port
+    var deviceName: String?
     var watts: Double
-    var maxWatts: Double?  // what the port agreed to supply (USB-PD contract, or 5 V current limit)
+    var negotiatedWatts: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case watts
+        case deviceName = "name", negotiatedWatts = "maxWatts"
+    }
 }
 
-/// Apple silicon power from powermetrics, in W.
 struct SoCPower: Codable, Equatable {
     var cpuWatts: Double
     var gpuWatts: Double
     var aneWatts: Double
 }
 
-/// One point of the component power history: the average power since the previous point.
 struct SoCPowerPoint: Codable, Equatable {
     var date: Date
-    var power: SoCPower
-    var interval: TimeInterval?  // sampling interval in effect, in s; nil from an older service (5 s)
+    var averagePower: SoCPower
+    var samplingInterval: TimeInterval?
+
+    var effectiveSamplingInterval: TimeInterval { samplingInterval ?? assumedPowerSampleInterval }
+
+    private enum CodingKeys: String, CodingKey {
+        case date
+        case averagePower = "power", samplingInterval = "interval"
+    }
 }
 
 struct Status: Codable {
@@ -273,23 +290,28 @@ struct Status: Codable {
     var adapterWatts: Double
     var adapterRatedWatts: Int?
     var systemWatts: Double
-    var batteryWatts: Double  // >0 charging, <0 discharging
-    var batteryAmperage: Int?  // mA, >0 charging; nil from an older service
-    var ports: [PortPower]?  // USB-C power out, included in systemWatts; nil from an older service
+    var batteryChargeWatts: Double
+    var batteryChargeMilliamps: Int?
+    var usbCOutputPorts: [PortPower]?
     var nativeLimit: Bool
     var sleepDisabled: Bool
     var history: [HistoryEntry]
-    var battery: BatterySnapshot?  // nil from an older service
+    var battery: BatterySnapshot?
     var lastCalibration: CalibrationResult?
-    var appleChargeLimit: Int?  // Charge Limit set in System Settings below 100 %, on Macs where the service never sets it
-    var healthHistory: [HealthSample]?  // only in the reply to .healthHistory, to keep the periodic status small
-    var socHistory: [SoCPowerPoint]?  // only in the reply to .status(soc: true); nil from an older service
+    var systemSettingsChargeLimit: Int?
+    var healthHistory: [HealthSample]?
+    var socHistory: [SoCPowerPoint]?
+
+    private enum CodingKeys: String, CodingKey {
+        case config, runtime, percent, hardwarePercent, adapter, temperature, adapterWatts, adapterRatedWatts, systemWatts
+        case nativeLimit, sleepDisabled, history, battery, lastCalibration, healthHistory, socHistory
+        case batteryChargeWatts = "batteryWatts", batteryChargeMilliamps = "batteryAmperage", usbCOutputPorts = "ports"
+        case systemSettingsChargeLimit = "appleChargeLimit"
+    }
 }
 
 enum Command: Codable {
-    /// `soc`: include the component power history (a chart is on screen). Encoded inside the case's object, which an
-    /// older service ignores; a request from an older app decodes as nil.
-    case status(soc: Bool? = nil)
+    case status(includePowerHistory: Bool? = nil)
     case setConfig(Config)
     case setLimit(Int)
     case discharge(Bool)
@@ -300,5 +322,18 @@ enum Command: Codable {
     case led(LEDColor?)
     case lowPower(Bool)
     case highPower(Bool)
-    case healthHistory  // a service older than this command closes the connection without a reply
+    case healthHistory
+    case keepAwake(KeepAwakeDuration?)
+    case reenableSleepIfNotWanted
+
+    static let stopKeepAwake = Command.keepAwake(nil)
+
+    private enum CodingKeys: String, CodingKey {
+        case status, setConfig, setLimit, discharge, dischargeTo, topUp, calibrate, pause, led, lowPower, highPower, healthHistory, keepAwake
+        case reenableSleepIfNotWanted = "resetSleep"
+    }
+
+    private enum StatusCodingKeys: String, CodingKey {
+        case includePowerHistory = "soc"
+    }
 }

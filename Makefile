@@ -1,8 +1,7 @@
 VERSION := $(shell cat VERSION)
-# Sparkle compares CFBundleVersion: 1.2.3 -> 10203
-BUILD := $(shell awk -F. '{print $$1*10000+$$2*100+$$3}' VERSION)
+BUNDLE_VERSION := $(shell awk -F. '{print $$1*10000+$$2*100+$$3}' VERSION)
 XB = xcodebuild -project ChargeKeeper.xcodeproj -configuration Release -derivedDataPath build -quiet \
-	MARKETING_VERSION=$(VERSION) CURRENT_PROJECT_VERSION=$(BUILD) $(XB_FLAGS)
+	MARKETING_VERSION=$(VERSION) CURRENT_PROJECT_VERSION=$(BUNDLE_VERSION) $(XB_FLAGS)
 
 all: project build
 
@@ -11,14 +10,13 @@ all: project build
 build:
 	$(XB) -scheme ChargeKeeper build
 
-# Generates the Xcode project and fetches packages (CI runs this before loading signing secrets).
 project:
 	xcodegen generate --quiet
 	xcodebuild -resolvePackageDependencies -project ChargeKeeper.xcodeproj -scheme ChargeKeeper -derivedDataPath build -quiet
 
 check:
 	mkdir -p build/check && cp Tests/LogicCheck.swift build/check/main.swift
-	swiftc -swift-version 5 Shared/Model.swift Shared/Logic.swift App/Strings.swift App/SettingsIndex.swift build/check/main.swift -o build/check/logic && build/check/logic
+	swiftc -swift-version 5 Shared/SharedConstants.swift Shared/Model.swift Shared/Logic.swift Shared/HealthSeries.swift Shared/KeepAwake.swift Shared/HistoryText.swift Shared/Schedule.swift Shared/PowerSamples.swift Shared/Layout.swift Shared/PowerFlowLayout.swift Shared/DiagnosticLog.swift Shared/Client.swift App/Strings.swift App/SettingsIndex.swift build/check/main.swift -o build/check/logic && build/check/logic
 
 clean:
 	rm -rf build ChargeKeeper.xcodeproj
