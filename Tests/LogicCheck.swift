@@ -44,6 +44,39 @@ func aboveLimitHoldsBelowLimitCharges() {
     assert(tick(c, &r, 60) == .hold(at: 60))
 }
 
+func adapterFollowsExternalConnectedWhileNoDischargeIsForced() {
+    assert(adapterConnected(externalConnected: true, powerContract: false, dischargeForced: false))
+    assert(!adapterConnected(externalConnected: false, powerContract: true, dischargeForced: false))
+}
+
+func forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds() {
+    assert(adapterConnected(externalConnected: false, powerContract: true, dischargeForced: true))
+    var r = Runtime(); r.discharge = true
+    let ac = adapterConnected(externalConnected: false, powerContract: true, dischargeForced: true)
+    assert(tick(c, &r, 90, ac: ac) == .discharge && sleepDisabledWanted(c, .discharge, state: r.state, adapter: ac, keepAwake: false))
+}
+
+func unplugDuringForcedDischargeReadsAsBattery() {
+    assert(!adapterConnected(externalConnected: true, powerContract: false, dischargeForced: true))
+    assert(!adapterConnected(externalConnected: false, powerContract: false, dischargeForced: true))
+}
+
+func unreadablePowerContractFallsBackToExternalConnected() {
+    assert(adapterConnected(externalConnected: true, powerContract: nil, dischargeForced: true))
+    assert(!adapterConnected(externalConnected: false, powerContract: nil, dischargeForced: true))
+}
+
+func powerContractNeedsAnAttachedPortWithPower() {
+    assert(adapterPowerContract([]) == nil)
+    assert(adapterPowerContract([PortControllerReading(attachCount: 5, detachCount: 4, maxPowerMilliwatts: 0)]) == false)
+    assert(adapterPowerContract([PortControllerReading(attachCount: 13, detachCount: 13, maxPowerMilliwatts: 0),
+                                 PortControllerReading(attachCount: 5, detachCount: 4, maxPowerMilliwatts: 139720)]) == true)
+}
+
+func detachedPortWithLingeringPowerHasNoContract() {
+    assert(adapterPowerContract([PortControllerReading(attachCount: 4, detachCount: 4, maxPowerMilliwatts: 139720)]) == false)
+}
+
 func manualDischargeStopsAtLimit() {
     var r = Runtime(); r.discharge = true
     assert(tick(c, &r, 90) == .discharge && r.state == .discharging)
@@ -1299,6 +1332,12 @@ func systemLanguageFollowsThePreferredLanguage() {
 
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
+    adapterFollowsExternalConnectedWhileNoDischargeIsForced,
+    forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds,
+    unplugDuringForcedDischargeReadsAsBattery,
+    unreadablePowerContractFallsBackToExternalConnected,
+    powerContractNeedsAnAttachedPortWithPower,
+    detachedPortWithLingeringPowerHasNoContract,
     manualDischargeStopsAtLimit,
     drainAboveLimitOnAdapterDrainsThenHolds,
     idleRangeKeepsPauseUntilBelowRange,

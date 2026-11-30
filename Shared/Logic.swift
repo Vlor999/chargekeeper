@@ -13,6 +13,21 @@ struct Inputs {
     var now: Date
 }
 
+struct PortControllerReading {
+    var attachCount: Int
+    var detachCount: Int
+    var maxPowerMilliwatts: Int
+}
+
+func adapterPowerContract(_ ports: [PortControllerReading]) -> Bool? {
+    ports.isEmpty ? nil : ports.contains { $0.attachCount > $0.detachCount && $0.maxPowerMilliwatts > 0 }
+}
+
+func adapterConnected(externalConnected: Bool, powerContract: Bool?, dischargeForced: Bool) -> Bool {
+    guard dischargeForced, let powerContract else { return externalConnected }
+    return powerContract
+}
+
 func decide(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let action = policy(c, &r, i)
     if case .hold = action {} else { r.holdLevel = nil }
