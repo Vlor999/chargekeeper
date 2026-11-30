@@ -250,7 +250,7 @@ struct CalibrationResult: Codable, Equatable {
     var after: BatterySnapshot
 }
 
-struct PortPower: Codable {
+struct PortPower: Codable, Equatable {
     var deviceName: String?
     var watts: Double
     var negotiatedWatts: Double?
@@ -280,7 +280,7 @@ struct SoCPowerPoint: Codable, Equatable {
     }
 }
 
-struct Status: Codable {
+struct Status: Codable, Equatable {
     var config: Config
     var runtime: Runtime
     var percent: Int
@@ -309,6 +309,18 @@ struct Status: Codable {
         case systemSettingsChargeLimit = "appleChargeLimit"
     }
 }
+
+extension Status {
+    var withoutSnapshotReadTime: Status {
+        var s = self
+        s.battery?.date = .distantPast
+        return s
+    }
+}
+
+func statusChanged(from old: Status?, to new: Status) -> Bool { old?.withoutSnapshotReadTime != new.withoutSnapshotReadTime }
+
+func statusFetchDelay(lastFetch: Date, now: Date) -> TimeInterval { max(0, minSecondsBetweenStatusFetches - now.timeIntervalSince(lastFetch)) }
 
 enum Command: Codable {
     case status(includePowerHistory: Bool? = nil)

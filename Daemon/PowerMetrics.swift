@@ -18,6 +18,7 @@ final class PowerMetrics {
     private var failedAt = Date.distantPast
     private var lastWarn = Date.distantPast, lastFailureLog = Date.distantPast
     private(set) var history: [SoCPowerPoint] = []
+    var onNewPoint: () -> Void = {}
 
     init(interval: PowerInterval) { configuredInterval = interval }
 
@@ -156,6 +157,7 @@ final class PowerMetrics {
             if n == 0 { handleOutputClosed() }
             break
         }
+        if parsed { onNewPoint() }
         if dropped { warn("sample over \(socMaxPartialSampleBytes) bytes dropped") }
         if samples > 0 && !parsed { warn("\(samples) unreadable sample(s)") }
     }

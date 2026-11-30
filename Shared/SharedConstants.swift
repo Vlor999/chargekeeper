@@ -4,7 +4,7 @@ let legacyInstallName = "jauge"
 let socketPath = "/var/run/\(legacyInstallName).sock"
 
 enum DarwinNotification: String, CaseIterable {
-    case calibrationDone, heatProtect, calibrationNeedsAdapter, limitReached
+    case calibrationDone, heatProtect, calibrationNeedsAdapter, limitReached, statusChanged
 
     var name: String { "com.vlor999.\(legacyInstallName).\(rawValue)" }
 }
@@ -23,7 +23,7 @@ let logFullNoticeReserveBytes = 1024
 let groupOrOtherWriteBits: mode_t = 0o022
 let powermetricsPath = "/usr/bin/powermetrics"
 let assumedPowerSampleInterval: TimeInterval = 5
-let appMaxRefreshInterval: TimeInterval = 2
+let minSecondsBetweenStatusFetches: TimeInterval = 1
 let socHistoryRetention: TimeInterval = 5 * 60
 let socStaleAfterIntervals: TimeInterval = 2
 let socIntervalChangeSlack: TimeInterval = 5

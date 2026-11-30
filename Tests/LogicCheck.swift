@@ -622,10 +622,6 @@ func realGapAfterIntervalChangeStillSplits() {
     assert(powerSegments(powerPoints([(0, 30), (30, 30), (60, 30), (61.5, 1), (62.5, 1), (63.5, 1), (66, 1)])) == [0, 0, 0, 0, 0, 0, 1])
 }
 
-func appRefreshFollowsShortPowerIntervalElsePollInterval() {
-    assert(PowerInterval.allCases.map(appRefreshInterval) == [appMaxRefreshInterval, 1, 2, 2, 2, 2])
-}
-
 func powermetricsArgumentsFixedExceptIntervalMs() {
     assert(powermetricsArguments(.off) == nil)
     assert(powermetricsArguments(.s1) == ["--samplers", "cpu_power,gpu_power", "-i", "1000", "-f", "plist"])
@@ -840,6 +836,28 @@ func healthStatus() -> Status {
     Status(config: Config(), runtime: Runtime(), percent: 80, hardwarePercent: nil, adapter: true, temperature: nil, adapterWatts: 0,
            adapterRatedWatts: nil, systemWatts: 0, batteryChargeWatts: 0, batteryChargeMilliamps: nil, usbCOutputPorts: nil, nativeLimit: true, sleepDisabled: false,
            history: [], battery: nil, lastCalibration: nil, systemSettingsChargeLimit: nil)
+}
+
+func statusChangeIgnoresOnlyTheSnapshotReadTime() {
+    var read = healthStatus()
+    read.battery = BatterySnapshot(date: Date(timeIntervalSince1970: 0), percent: 80)
+    var reread = read
+    reread.battery?.date = Date(timeIntervalSince1970: 30)
+    assert(statusChanged(from: nil, to: read))
+    assert(!statusChanged(from: read, to: reread))
+    var charged = reread
+    charged.percent = 81
+    assert(statusChanged(from: read, to: charged))
+    var loaded = reread
+    loaded.systemWatts = 12.5
+    assert(statusChanged(from: read, to: loaded))
+}
+
+func statusFetchRunsNowAfterTheGapElseWaitsForTheRest() {
+    let last = Date(timeIntervalSince1970: 100)
+    assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(minSecondsBetweenStatusFetches)) == 0)
+    assert(statusFetchDelay(lastFetch: .distantPast, now: last) == 0)
+    assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(0.25)) == minSecondsBetweenStatusFetches - 0.25)
 }
 
 func healthHistoryRidesOnlyInItsReply() {
@@ -1117,7 +1135,8 @@ func keepAwakeEndedFromOlderServiceSplitsOnBatteryLevel() {
 func legacyInstallNamesUnchanged() {
     assert(socketPath == "/var/run/jauge.sock" && logDir == "/Library/Application Support/Jauge/Logs")
     assert(DarwinNotification.allCases.map(\.name) == ["com.vlor999.jauge.calibrationDone", "com.vlor999.jauge.heatProtect",
-                                                        "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached"])
+                                                        "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached",
+                                                        "com.vlor999.jauge.statusChanged"])
 }
 
 func taskMergeKeepsNewestLastRunPerTask() {
@@ -1345,7 +1364,6 @@ let checks: [() -> Void] = [
     powerGapOverTwoIntervalsSplitsCurve,
     intervalChangeRestartGapDoesNotSplit,
     realGapAfterIntervalChangeStillSplits,
-    appRefreshFollowsShortPowerIntervalElsePollInterval,
     powermetricsArgumentsFixedExceptIntervalMs,
     powerIntervalDefaultsToFiveSeconds,
     powerIntervalDecodesListedValues,
@@ -1368,6 +1386,8 @@ let checks: [() -> Void] = [
     thinningCutoffUsesNowNotInsertedPoint,
     calibrationPointReplacesDailyPointOfSameTick,
     healthHistoryRequestRoundTrips,
+    statusChangeIgnoresOnlyTheSnapshotReadTime,
+    statusFetchRunsNowAfterTheGapElseWaitsForTheRest,
     healthHistoryRidesOnlyInItsReply,
     olderHealthPayloadsDecode,
     healthRangeStartsThreeMonthsOrOneYearBack,

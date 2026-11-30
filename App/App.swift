@@ -24,7 +24,7 @@ struct ChargeKeeperApp: App {
 }
 
 final class AppModel: ObservableObject {
-    @Published var status: Status? { didSet { scheduleRefresh() } }
+    @Published var status: Status?
     @Published var error: String?
     @Published var serviceStatus: SMAppService.Status = .notRegistered
     let battery = BatteryLevel()
@@ -33,13 +33,14 @@ final class AppModel: ObservableObject {
     let updater: SPUStandardUpdaterController
     private let retainedUpdaterDelegate: InstallNowUpdateWatcher
     private let retainedNotificationDelegate = ForegroundBannerDelegate()
-    private var timer: Timer?
-    private var refreshEvery: TimeInterval = 0
+    private var statusChangedToken: Int32?
+    private var lastFetch = Date.distantPast
+    private var pendingFetch: DispatchWorkItem?
     private var calibrationToken: Int32 = 0, heatToken: Int32 = 0, limitToken: Int32 = 0, adapterToken: Int32 = 0
     var openWindowCount = 0 {
         didSet {
-            guard openWindowCount > 0 else { return stopRefresh() }
-            scheduleRefresh()
+            guard openWindowCount > 0 else { return stopFollowingService() }
+            followServiceChanges()
             refresh()
         }
     }
@@ -69,22 +70,34 @@ final class AppModel: ObservableObject {
         notify_register_dispatch(DarwinNotification.calibrationNeedsAdapter.name, &adapterToken, .main) { [weak self] _ in self?.showLiveBanner(for: .adapter) }
     }
 
-    // ponytail: polls the service socket every 1-2 s while a window is open; a push from the service would remove the polling (https://github.com/Vlor999/chargekeeper/issues/53)
-    private func scheduleRefresh() {
-        guard openWindowCount > 0 else { return }
-        let every = appRefreshInterval(status?.config.powerInterval ?? .s5)
-        guard timer == nil || every != refreshEvery else { return }
-        refreshEvery = every
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in self?.refresh() }
+    private func followServiceChanges() {
+        guard statusChangedToken == nil else { return }
+        var token: Int32 = 0
+        guard notify_register_dispatch(DarwinNotification.statusChanged.name, &token, .main, { [weak self] _ in self?.refreshAtMostEverySecond() }) == NOTIFY_STATUS_OK else { return }
+        statusChangedToken = token
     }
 
-    private func stopRefresh() {
-        timer?.invalidate()
-        timer = nil
+    private func stopFollowingService() {
+        statusChangedToken.map { _ = notify_cancel($0) }
+        statusChangedToken = nil
+        pendingFetch?.cancel()
+        pendingFetch = nil
+    }
+
+    private func refreshAtMostEverySecond() {
+        guard pendingFetch == nil else { return }
+        let wait = statusFetchDelay(lastFetch: lastFetch, now: Date())
+        guard wait > 0 else { return refresh() }
+        let fetch = DispatchWorkItem { [weak self] in
+            self?.pendingFetch = nil
+            self?.refresh()
+        }
+        pendingFetch = fetch
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: fetch)
     }
 
     func refresh() {
+        lastFetch = Date()
         run(.status(includePowerHistory: true))
         let h = powerHistoryIfServiceAnswered
         if h != lastKnownPowerHistory { lastKnownPowerHistory = h }
