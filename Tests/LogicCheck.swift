@@ -27,8 +27,8 @@ let pwHistory = [100.0, 200, 300].map { SoCPowerPoint(date: at($0), averagePower
 
 func pastLimitEpisodeStarts(_ a: Action, _ pct: Int, _ st: ChargeState = .pause, settled: Bool = true, serviceInControl: Bool = true, ac: Bool = true,
                             mA: Int? = 900, at s: Double = 0, since: inout Date?) -> Bool {
-    nil != pastLimitEpisode(a, state: st, settled: settled, inControl: serviceInControl, adapter: ac, limit: c.limit, percent: pct, amperage: mA, watts: 0,
-                            since: &since, now: at(s))
+    nil != pastLimitEpisode(PastLimitReading(action: a, state: st, currentReflectsThisMode: settled, serviceInControl: serviceInControl, adapter: ac, limit: c.limit,
+                                             percent: pct, amperageMilliamps: mA, watts: 0), since: &since, now: at(s))
 }
 
 func hp(_ s: String, _ m: Int = 4200, cycles: Int? = 100, calibration: Bool = false) -> HealthSample {
@@ -465,8 +465,8 @@ func pastLimitEpisodeStartsOnceAndEndsWhenLevelIsBack() {
 
 func pastLimitEpisodeReportsHeldLevel() {
     var since: Date? = nil
-    assert(pastLimitEpisode(.hold(at: 90), state: .pause, settled: true, inControl: true, adapter: true, limit: 80, percent: 95, amperage: 900,
-                            watts: 0, since: &since, now: Date()) == 90)
+    assert(pastLimitEpisode(PastLimitReading(action: .hold(at: 90), state: .pause, currentReflectsThisMode: true, serviceInControl: true, adapter: true, limit: 80,
+                                             percent: 95, amperageMilliamps: 900, watts: 0), since: &since, now: Date()) == 90)
 }
 
 func unplugEndsPastLimitEpisode() {
@@ -482,11 +482,11 @@ func modesThatChargeOnPurposeAreNotPastLimitEpisodes() {
 
 func pastLimitEpisodeWhileDrainingUsesWattsWhenNoAmperage() {
     var since: Date? = nil
-    assert(80 == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: 10,
-                                  since: &since, now: Date()))
+    assert(80 == pastLimitEpisode(PastLimitReading(action: .discharge, state: .discharging, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                   limit: 80, percent: 90, amperageMilliamps: nil, watts: 10), since: &since, now: Date()))
     since = nil
-    assert(nil == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: -10,
-                                   since: &since, now: Date()))
+    assert(nil == pastLimitEpisode(PastLimitReading(action: .discharge, state: .discharging, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                    limit: 80, percent: 90, amperageMilliamps: nil, watts: -10), since: &since, now: Date()))
 }
 
 func failedOwnActionIsNotBlamedOnMacOS() {
@@ -504,10 +504,10 @@ func noPastLimitEpisodeOnTheTickThatChangesMode() {
     let pa = tick(pc, &pr, 78)
     assert(pa == .discharge && pr.state == .discharging)
     let amperageReadBeforeNewActionMA = 2000
-    assert(nil == pastLimitEpisode(pa, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78,
-                                   amperage: amperageReadBeforeNewActionMA, watts: 0, since: &since, now: Date()))
-    assert(nil == pastLimitEpisode(pa, state: pr.state, settled: true, inControl: true, adapter: true, limit: 70, percent: 78, amperage: -2000, watts: 0,
-                                   since: &since, now: Date()), "discharge has taken over on the next tick")
+    assert(nil == pastLimitEpisode(PastLimitReading(action: pa, state: pr.state, currentReflectsThisMode: false, serviceInControl: true, adapter: true, limit: 70,
+                                                    percent: 78, amperageMilliamps: amperageReadBeforeNewActionMA, watts: 0), since: &since, now: Date()))
+    assert(nil == pastLimitEpisode(PastLimitReading(action: pa, state: pr.state, currentReflectsThisMode: true, serviceInControl: true, adapter: true, limit: 70,
+                                                    percent: 78, amperageMilliamps: -2000, watts: 0), since: &since, now: Date()), "discharge has taken over on the next tick")
     assert(since == nil)
 }
 
@@ -518,8 +518,8 @@ func noPastLimitEpisodeOnModeChangeViaDischargeTo() {
     _ = tick(pc, &pr, 78)
     pc.limit = 70; pr.discharge = true
     assert(tick(pc, &pr, 78) == .discharge)
-    assert(nil == pastLimitEpisode(.discharge, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78, amperage: 2000, watts: 0,
-                                   since: &since, now: Date()))
+    assert(nil == pastLimitEpisode(PastLimitReading(action: .discharge, state: pr.state, currentReflectsThisMode: false, serviceInControl: true, adapter: true,
+                                                    limit: 70, percent: 78, amperageMilliamps: 2000, watts: 0), since: &since, now: Date()))
 }
 
 func systemSettingsChargeLimitCountsOnlyWhenEnabledIn50to99() {
