@@ -111,8 +111,9 @@ final class Daemon {
         }
         let settled = prev == s.runtime.state && resetOnRestart.lastAction == a
         resetOnRestart.lastAction = a
-        if let held = pastLimitEpisode(a, state: s.runtime.state, settled: settled, inControl: hw.limitIsEnforced, adapter: rd.adapter, limit: s.config.limit, percent: rd.percent,
-                            amperage: rd.batteryChargeMilliamps, watts: rd.batteryWatts, since: &s.runtime.macOSPastLimitSince, now: now) {
+        let reading = PastLimitReading(action: a, state: s.runtime.state, currentReflectsThisMode: settled, serviceInControl: hw.limitIsEnforced, adapter: rd.adapter,
+                                       limit: s.config.limit, percent: rd.percent, amperage: rd.batteryChargeMilliamps, watts: rd.batteryWatts)
+        if let held = pastLimitEpisode(reading, since: &s.runtime.macOSPastLimitSince, now: now) {
             record(HistoryEntry(event: .chargedPastLimit, percent: held))
         }
         for n in serviceNotices(from: prev, to: s.runtime.state, adapter: rd.adapter, limit: s.config.limit, latch: &resetOnRestart.notices) {

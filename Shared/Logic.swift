@@ -198,13 +198,23 @@ private func taperCurrentShare(atPercent p: Int) -> Double {
     return 1 - (1 - chargeTaperEndCurrentFraction) * intoTaper
 }
 
+struct PastLimitReading {
+    var action: Action
+    var state: ChargeState
+    var currentReflectsThisMode: Bool
+    var serviceInControl: Bool
+    var adapter: Bool
+    var limit: Int
+    var percent: Int
+    var amperage: Int?
+    var watts: Double
+}
+
 // exception: macOS 26.4+ now and then charges to 100 % to recalibrate the gauge, a cause readable only with a private entitlement, so the episode is detected from its effect (https://github.com/Vlor999/chargekeeper/commit/baf88803900433fb05626892d550d114dee14677)
-// ponytail: 11 parameters, with the `settled` and `inControl` flags; a reading type would name them but changes the Daemon call (https://github.com/Vlor999/chargekeeper/issues/68)
-func pastLimitEpisode(_ a: Action, state: ChargeState, settled currentReflectsThisMode: Bool, inControl: Bool, adapter: Bool, limit: Int, percent: Int, amperage: Int?,
-                      watts: Double, since: inout Date?, now: Date) -> Int? {
-    guard adapter, let held = serviceHeldLevel(a, state: state, limit: limit), percent > held else { since = nil; return nil }
-    let charging = milliamps(amperage: amperage, watts: watts) >= minEstimableCurrentMilliamps
-    guard since == nil, currentReflectsThisMode, inControl, percent >= held + nativeChargeLimitStepPercent, charging else { return nil }
+func pastLimitEpisode(_ r: PastLimitReading, since: inout Date?, now: Date) -> Int? {
+    guard r.adapter, let held = serviceHeldLevel(r.action, state: r.state, limit: r.limit), r.percent > held else { since = nil; return nil }
+    let charging = milliamps(amperage: r.amperage, watts: r.watts) >= minEstimableCurrentMilliamps
+    guard since == nil, r.currentReflectsThisMode, r.serviceInControl, r.percent >= held + nativeChargeLimitStepPercent, charging else { return nil }
     since = now
     return held
 }
