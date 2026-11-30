@@ -320,6 +320,8 @@ extension Status {
 
 func statusChanged(from old: Status?, to new: Status) -> Bool { old?.withoutSnapshotReadTime != new.withoutSnapshotReadTime }
 
+func statusFetchDelay(lastFetch: Date, now: Date) -> TimeInterval { max(0, minSecondsBetweenStatusFetches - now.timeIntervalSince(lastFetch)) }
+
 enum Command: Codable {
     case status(includePowerHistory: Bool? = nil)
     case setConfig(Config)

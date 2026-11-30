@@ -853,6 +853,13 @@ func statusChangeIgnoresOnlyTheSnapshotReadTime() {
     assert(statusChanged(from: read, to: loaded))
 }
 
+func statusFetchRunsNowAfterTheGapElseWaitsForTheRest() {
+    let last = Date(timeIntervalSince1970: 100)
+    assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(minSecondsBetweenStatusFetches)) == 0)
+    assert(statusFetchDelay(lastFetch: .distantPast, now: last) == 0)
+    assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(0.25)) == minSecondsBetweenStatusFetches - 0.25)
+}
+
 func healthHistoryRidesOnlyInItsReply() {
     var wire = healthStatus()
     assert(!String(decoding: try! JSONEncoder().encode(wire), as: UTF8.self).contains("healthHistory"))
@@ -1380,6 +1387,7 @@ let checks: [() -> Void] = [
     calibrationPointReplacesDailyPointOfSameTick,
     healthHistoryRequestRoundTrips,
     statusChangeIgnoresOnlyTheSnapshotReadTime,
+    statusFetchRunsNowAfterTheGapElseWaitsForTheRest,
     healthHistoryRidesOnlyInItsReply,
     olderHealthPayloadsDecode,
     healthRangeStartsThreeMonthsOrOneYearBack,

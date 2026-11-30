@@ -86,7 +86,7 @@ final class AppModel: ObservableObject {
 
     private func refreshAtMostEverySecond() {
         guard pendingFetch == nil else { return }
-        let wait = minSecondsBetweenStatusFetches - Date().timeIntervalSince(lastFetch)
+        let wait = statusFetchDelay(lastFetch: lastFetch, now: Date())
         guard wait > 0 else { return refresh() }
         let fetch = DispatchWorkItem { [weak self] in
             self?.pendingFetch = nil
