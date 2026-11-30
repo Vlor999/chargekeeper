@@ -1135,6 +1135,14 @@ func logFolderMustBeRootOwnedWithoutGroupOrOtherWrite() {
     assert(!isRootOwnedFolderWithoutGroupOrOtherWrite(fileStat(S_IFREG, mode: 0o755)))
 }
 
+
+func serviceErrorsAreTranslatedAndDistinct() {
+    let notRunning = ClientError.unavailable.localizedDescription
+    let didNotAnswer = ClientError.closedWithoutReply.localizedDescription
+    for k in [notRunning, didNotAnswer] { assert(french[k] != nil, k) }
+    assert(notRunning != didNotAnswer)
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     manualDischargeStopsAtLimit,
@@ -1271,6 +1279,7 @@ let checks: [() -> Void] = [
     taskMergeKeepsNewestLastRunPerTask,
     logFileMustBeRootOwnedRegularWithOneLink,
     logFolderMustBeRootOwnedWithoutGroupOrOtherWrite,
+    serviceErrorsAreTranslatedAndDistinct,
 ]
 for check in checks { check() }
 print("logic ok")
