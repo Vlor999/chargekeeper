@@ -29,7 +29,12 @@ private func negotiatedMilliwatts(_ port: [String: Any]) -> Int {
     return pdMilliwatts > 0 ? pdMilliwatts : configuredMilliwatts
 }
 
-func readBattery() -> Reading? {
+private func adapterPowerContract(_ portControllers: Any?) -> Bool? {
+    let maxPowerMilliwatts = (portControllers as? [[String: Any]] ?? []).compactMap { $0["PortControllerMaxPower"] as? Int }
+    return maxPowerMilliwatts.isEmpty ? nil : maxPowerMilliwatts.contains { $0 > 0 }
+}
+
+func readBattery(dischargeForced: Bool) -> Reading? {
     let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
     guard s != 0 else { return nil }
     defer { IOObjectRelease(s) }
@@ -40,7 +45,9 @@ func readBattery() -> Reading? {
     var r = Reading()
     let cur = p["CurrentCapacity"] as? Int ?? 0, max = p["MaxCapacity"] as? Int ?? 100
     r.percent = max > 0 ? cur * 100 / max : cur
-    r.adapter = p["ExternalConnected"] as? Bool ?? false
+    // exception: ExternalConnected is suspected to read false while CHIE/CH0I force a discharge on the adapter (https://github.com/Vlor999/chargekeeper/issues/70)
+    r.adapter = adapterConnected(externalConnected: p["ExternalConnected"] as? Bool ?? false, powerContract: adapterPowerContract(p["PortControllerInfo"]),
+                                 dischargeForced: dischargeForced)
     let data = p["BatteryData"] as? [String: Any] ?? [:]
     func topLevelOrBatteryData(_ k: String) -> Int? { p[k] as? Int ?? data[k] as? Int }
     r.rawMaxCapacityMAh = topLevelOrBatteryData("AppleRawMaxCapacity") ?? data["FullChargeCapacity"] as? Int
@@ -182,6 +189,7 @@ final class Backend {
     private var lastDischarge: Bool?
     private var lastLED: LEDColor?
     private(set) var limitIsEnforced = false
+    var dischargeForced: Bool { lastDischarge == true }
 
     var limitStrategy: LimitStrategy { inhibitKey != nil ? .smcInhibit : .nativeLimit }
     var nativeLimitBelongsToUser: Bool { native && limitStrategy == .smcInhibit }
