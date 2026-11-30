@@ -13,6 +13,11 @@ struct Inputs {
     var now: Date
 }
 
+func adapterConnected(externalConnected: Bool, powerContract: Bool?, dischargeForced: Bool) -> Bool {
+    guard dischargeForced, let powerContract else { return externalConnected }
+    return powerContract
+}
+
 func decide(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let action = policy(c, &r, i)
     if case .hold = action {} else { r.holdLevel = nil }
