@@ -1,11 +1,24 @@
 import Foundation
 import IOKit.ps
 import IOKit.pwr_mgt
+import notify
 
 var daemon: Daemon!
 var rootPort: io_connect_t = 0
 var keep: [AnyObject] = []
 var keepAwakeEndTimer: Timer?
+var postedStatus: Status?
+
+func postStatusChangedIfDifferent(_ status: Status) {
+    guard statusChanged(from: postedStatus, to: status) else { return }
+    postedStatus = status
+    notify_post(DarwinNotification.statusChanged.name)
+}
+
+func tickAndPostChange() {
+    daemon.tick()
+    postStatusChangedIfDifferent(daemon.handle(.status()))
+}
 
 func restrictSocketToAdmins(_ path: String) {
     chown(path, 0, getgrnam(adminGroupName)?.pointee.gr_gid ?? adminGroupFallbackGID)
@@ -41,6 +54,10 @@ func serve() {
         guard let cmd = try? JSONDecoder().decode(Command.self, from: data) else { log("socket: invalid request (\(data.count) bytes)", .warn); return }
         if case .status = cmd { daemon.tick() }
         let status = daemon.handle(cmd)
+        switch cmd {
+        case .status, .healthHistory: break
+        default: postStatusChangedIfDifferent(status)
+        }
         tickAtKeepAwakeEnd()
         guard let out = try? JSONEncoder().encode(status) else { return }
         if (try? writeLine(c, out)) == nil { log("socket: reply not sent", .warn) }
@@ -56,7 +73,7 @@ func watchSleep() {
         switch SystemPowerMessage(rawValue: msg) {
         case .canSystemSleep: IOAllowPowerChange(rootPort, Int(bitPattern: arg))
         case .systemWillSleep: daemon.pauseChargingBeforeSleep(); IOAllowPowerChange(rootPort, Int(bitPattern: arg))
-        case .systemHasPoweredOn: daemon.tick()
+        case .systemHasPoweredOn: tickAndPostChange()
         case nil: break
         }
     }, &notifier)
@@ -64,7 +81,7 @@ func watchSleep() {
 }
 
 func watchPowerSources() {
-    guard let src = IOPSNotificationCreateRunLoopSource({ _ in daemon.tick() }, nil)?.takeRetainedValue() else {
+    guard let src = IOPSNotificationCreateRunLoopSource({ _ in tickAndPostChange() }, nil)?.takeRetainedValue() else {
         return log("power source notifications unavailable: battery read every \(Int(serviceTimeCheckInterval)) s only", .error)
     }
     CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
@@ -74,7 +91,7 @@ func tickAtKeepAwakeEnd() {
     keepAwakeEndTimer?.invalidate()
     keepAwakeEndTimer = nil
     guard let until = daemon.s.runtime.keepAwakeUntil, until != .distantFuture else { return }
-    let t = Timer(fire: until, interval: 0, repeats: false) { _ in daemon.tick(); tickAtKeepAwakeEnd() }
+    let t = Timer(fire: until, interval: 0, repeats: false) { _ in tickAndPostChange(); tickAtKeepAwakeEnd() }
     RunLoop.main.add(t, forMode: .default)
     keepAwakeEndTimer = t
 }
@@ -94,7 +111,8 @@ func runDaemon() -> Never {
     serve()
     watchSleep()
     watchPowerSources()
-    daemon.tick()
+    daemon.power.onNewPoint = { notify_post(DarwinNotification.statusChanged.name) }
+    tickAndPostChange()
     tickAtKeepAwakeEnd()
     daemon.power.keepRunning()
     let exe = Bundle.main.executablePath ?? CommandLine.arguments[0]
@@ -102,7 +120,7 @@ func runDaemon() -> Never {
     let startedFrom = built()
     keep.append(Timer.scheduledTimer(withTimeInterval: serviceTimeCheckInterval, repeats: true) { _ in
         if built() != startedFrom { daemon.exitForUpdate() }
-        daemon.tick()
+        tickAndPostChange()
         daemon.power.keepRunning()
     })
     RunLoop.main.run()
