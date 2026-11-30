@@ -18,3 +18,14 @@ make         # Release build (Developer ID identity in the keychain)
 - Detailed rules: `.claude/rules/` (`project`, `swift`, `test`, `subagents`).
 - Skills: `worktree` (task → PR to `dev`), `mr-review` (PR review), `grill-me` (stress-test a plan).
 - Release and secrets: `docs/release.md`.
+
+## Dev workflow
+
+- Checks: `make check` then `make`
+- Quality gates: `uv run --script /Users/adnet/dev/jarvis-project/plugins/dev-workflow/skills/ub-mode/scripts/quality.py --base origin/dev` (ignores `.swift` files today)
+- Architecture rules: `.claude/rules/swift.md`, `.claude/rules/test.md`
+- Agent rules: `.claude/rules/subagents.md`, `.claude/rules/project.md`
+- Tickets: GitHub Issues of `Vlor999/chargekeeper`
+- Worktrees: `.claude/worktrees/<slug>`
+- Base branch: `dev`
+- Docs: PR body (`## Choices and caveats`) only
