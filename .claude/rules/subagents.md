@@ -25,7 +25,7 @@ description: "Protocol for implementation and review subagents on ChargeKeeper: 
 ## Output requirements
 
 1. Green checks before push (`CLAUDE.md` § Checks).
-2. Visible change: the agent does not commit before validation. It hands back to the orchestrator, which runs the local demo and gets the user's validation.
+2. Visible change: the agent does not commit before validation. It hands back to the orchestrator, which gets the user's validation of a simulation report (`test.md` § Simulator), or runs the local demo and gets the user's validation of it when the kit does not cover the change.
 3. PR with `gh pr create --base dev`, format from `project.md`, no question in the body.
 4. Final report: PR URL, decisions taken, work left.
 
