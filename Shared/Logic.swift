@@ -13,6 +13,10 @@ struct Inputs {
     var now: Date
 }
 
+func adapterPowerContract(maxPowerMilliwatts: [Int]) -> Bool? {
+    maxPowerMilliwatts.isEmpty ? nil : maxPowerMilliwatts.contains { $0 > 0 }
+}
+
 func adapterConnected(externalConnected: Bool, powerContract: Bool?, dischargeForced: Bool) -> Bool {
     guard dischargeForced, let powerContract else { return externalConnected }
     return powerContract

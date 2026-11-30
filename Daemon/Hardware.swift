@@ -29,9 +29,8 @@ private func negotiatedMilliwatts(_ port: [String: Any]) -> Int {
     return pdMilliwatts > 0 ? pdMilliwatts : configuredMilliwatts
 }
 
-private func adapterPowerContract(_ portControllers: Any?) -> Bool? {
-    let maxPowerMilliwatts = (portControllers as? [[String: Any]] ?? []).compactMap { $0["PortControllerMaxPower"] as? Int }
-    return maxPowerMilliwatts.isEmpty ? nil : maxPowerMilliwatts.contains { $0 > 0 }
+private func portControllerMaxPowerMilliwatts(_ portControllers: Any?) -> [Int] {
+    (portControllers as? [[String: Any]] ?? []).compactMap { $0["PortControllerMaxPower"] as? Int }
 }
 
 func readBattery(dischargeForced: Bool) -> Reading? {
@@ -46,7 +45,7 @@ func readBattery(dischargeForced: Bool) -> Reading? {
     let cur = p["CurrentCapacity"] as? Int ?? 0, max = p["MaxCapacity"] as? Int ?? 100
     r.percent = max > 0 ? cur * 100 / max : cur
     // exception: ExternalConnected is suspected to read false while CHIE/CH0I force a discharge on the adapter (https://github.com/Vlor999/chargekeeper/issues/70)
-    r.adapter = adapterConnected(externalConnected: p["ExternalConnected"] as? Bool ?? false, powerContract: adapterPowerContract(p["PortControllerInfo"]),
+    r.adapter = adapterConnected(externalConnected: p["ExternalConnected"] as? Bool ?? false, powerContract: adapterPowerContract(maxPowerMilliwatts: portControllerMaxPowerMilliwatts(p["PortControllerInfo"])),
                                  dischargeForced: dischargeForced)
     let data = p["BatteryData"] as? [String: Any] ?? [:]
     func topLevelOrBatteryData(_ k: String) -> Int? { p[k] as? Int ?? data[k] as? Int }

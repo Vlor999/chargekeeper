@@ -66,6 +66,12 @@ func unreadablePowerContractFallsBackToExternalConnected() {
     assert(!adapterConnected(externalConnected: false, powerContract: nil, dischargeForced: true))
 }
 
+func powerContractNeedsAPortWithPower() {
+    assert(adapterPowerContract(maxPowerMilliwatts: []) == nil)
+    assert(adapterPowerContract(maxPowerMilliwatts: [0, 0]) == false)
+    assert(adapterPowerContract(maxPowerMilliwatts: [0, 139720]) == true)
+}
+
 func manualDischargeStopsAtLimit() {
     var r = Runtime(); r.discharge = true
     assert(tick(c, &r, 90) == .discharge && r.state == .discharging)
@@ -1325,6 +1331,7 @@ let checks: [() -> Void] = [
     forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds,
     unplugDuringForcedDischargeReadsAsBattery,
     unreadablePowerContractFallsBackToExternalConnected,
+    powerContractNeedsAPortWithPower,
     manualDischargeStopsAtLimit,
     drainAboveLimitOnAdapterDrainsThenHolds,
     idleRangeKeepsPauseUntilBelowRange,
