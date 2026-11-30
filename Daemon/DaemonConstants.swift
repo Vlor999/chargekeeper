@@ -15,6 +15,7 @@ let logFileMode: mode_t = 0o644
 let logFolderMode: mode_t = 0o755
 let permissionBitsMask: mode_t = 0o7777
 
+let usbHostDeviceServiceClass = "IOUSBHostDevice"
 let usbHubDeviceClass = 9
 let usbDeviceNameMaxLength = 64
 
