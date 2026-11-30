@@ -12,6 +12,7 @@ The user wanted `caffeinate`-like behaviour in the app, including staying awake 
 - Two levels: "Keep awake" holds an IOPM `PreventUserIdleSystemSleep` assertion (as `caffeinate -i`; the display may sleep), and an optional "even with the lid closed" sets `SleepDisabled`, OR-ed with the service's other reasons.
 - Durations from a closed list: 30 min, 1 h, 2 h, 4 h, until turned off (`KeepAwakeDuration`); any other value fails to decode on the socket. The end is stored as an absolute date.
 - The logic lives in the root service, so it holds after the app quits. Expiry and the battery threshold are checked in the existing 5 s loop: no new timer.
+- Amended by [#83](https://github.com/Vlor999/chargekeeper/pull/83) (2026-11-30): the expiry has a one-shot timer, and the battery threshold is checked on power source changes and in the 30 s loop.
 - If the assertion cannot be created, keep awake turns off, logs once and writes a history entry.
 - Controls in the menu (toggle, duration, lid closed checkbox) and in Settings > Sleep (lid closed, threshold).
 
