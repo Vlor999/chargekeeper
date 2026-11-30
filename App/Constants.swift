@@ -12,6 +12,8 @@ let githubPrefillMaxURLLength = 8_000
 
 let diagnosticLogViewerEntryLimit = 500
 
+let minSecondsBetweenStatusFetches: TimeInterval = 1
+
 let menuIconSidePoints: CGFloat = 18
 let menuIconGridUnits: CGFloat = 24
 let menuIconGaugeStartDegrees: CGFloat = 135

@@ -622,10 +622,6 @@ func realGapAfterIntervalChangeStillSplits() {
     assert(powerSegments(powerPoints([(0, 30), (30, 30), (60, 30), (61.5, 1), (62.5, 1), (63.5, 1), (66, 1)])) == [0, 0, 0, 0, 0, 0, 1])
 }
 
-func appRefreshFollowsShortPowerIntervalElsePollInterval() {
-    assert(PowerInterval.allCases.map(appRefreshInterval) == [appMaxRefreshInterval, 1, 2, 2, 2, 2])
-}
-
 func powermetricsArgumentsFixedExceptIntervalMs() {
     assert(powermetricsArguments(.off) == nil)
     assert(powermetricsArguments(.s1) == ["--samplers", "cpu_power,gpu_power", "-i", "1000", "-f", "plist"])
@@ -1361,7 +1357,6 @@ let checks: [() -> Void] = [
     powerGapOverTwoIntervalsSplitsCurve,
     intervalChangeRestartGapDoesNotSplit,
     realGapAfterIntervalChangeStillSplits,
-    appRefreshFollowsShortPowerIntervalElsePollInterval,
     powermetricsArgumentsFixedExceptIntervalMs,
     powerIntervalDefaultsToFiveSeconds,
     powerIntervalDecodesListedValues,

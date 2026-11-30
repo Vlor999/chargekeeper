@@ -20,10 +20,6 @@ func powermetricsArguments(_ i: PowerInterval) -> [String]? {
     return ["--samplers", powermetricsSamplers, "-i", String(i.rawValue * 1000), "-f", "plist"]
 }
 
-func appRefreshInterval(_ i: PowerInterval) -> TimeInterval {
-    i == .off ? appMaxRefreshInterval : min(appMaxRefreshInterval, TimeInterval(i.rawValue))
-}
-
 func powerPointStaleAfter(_ p: SoCPowerPoint) -> TimeInterval { socStaleAfterIntervals * p.effectiveSamplingInterval }
 
 func currentPower(_ history: [SoCPowerPoint], now: Date) -> SoCPower? {
