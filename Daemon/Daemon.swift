@@ -260,6 +260,7 @@ final class Daemon {
         s.updateRestart = true
         save()
         unlink(socketPath)
+        notify_post(DarwinNotification.statusChanged.name)
         log("binary updated, restarting")
         exit(0)
     }
@@ -272,6 +273,7 @@ final class Daemon {
         s.runtime.state = .exit
         save()
         unlink(socketPath)
+        notify_post(DarwinNotification.statusChanged.name)
         log("stopped")
         exit(0)
     }
