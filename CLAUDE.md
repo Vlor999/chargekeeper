@@ -13,7 +13,7 @@ make         # Release build (Developer ID identity in the keychain)
 
 - Never print or commit signing material: Developer ID `.p12`, Sparkle private key (login keychain, account `jauge`), Apple app-specific password.
 - `site/` (GitHub Pages landing): sample data only.
-- Every visible change: local demo (rendered snapshot or local build in `/Applications`) and explicit user validation before commit/release. No release without validation.
+- Every visible change: simulation report validated once by the user (`.claude/rules/test.md` § Simulator), or a local demo (rendered snapshot or local build in `/Applications`) validated by the user when the kit does not cover the change, before commit/release. No release without validation.
 - Branches: work on `dev` (or a branch → PR to `dev`). `main` only accepts PRs from `dev`; a merge with a new `VERSION` triggers the release.
 - Detailed rules: `.claude/rules/` (`project`, `swift`, `test`, `subagents`).
 - Skills: `worktree` (task → PR to `dev`), `mr-review` (PR review), `grill-me` (stress-test a plan).
