@@ -27,6 +27,35 @@ enum PowerInterval: Int, Codable, CaseIterable { case off = 0, s1 = 1, s2 = 2, s
 
 enum KeepAwakeDuration: Int, Codable, CaseIterable { case m30 = 30, h1 = 60, h2 = 120, h4 = 240, untilOff = 0 }
 
+enum KeepAwake: Equatable {
+    case off, until(Date), untilTurnedOff
+
+    private static let untilTurnedOffOnWire = Date.distantFuture
+
+    init(wireUntil: Date?) {
+        switch wireUntil {
+        case nil: self = .off
+        case Self.untilTurnedOffOnWire?: self = .untilTurnedOff
+        case let end?: self = .until(end)
+        }
+    }
+
+    var wireUntil: Date? {
+        switch self {
+        case .off: nil
+        case .until(let end): end
+        case .untilTurnedOff: Self.untilTurnedOffOnWire
+        }
+    }
+
+    var isOn: Bool { self != .off }
+
+    func hasEnded(at now: Date) -> Bool {
+        guard case .until(let end) = self else { return false }
+        return end <= now
+    }
+}
+
 enum LEDColor: String, Codable, CaseIterable { case system, off, green, orange, orangeBlink }
 
 enum LEDSetting: String, Codable, CaseIterable { case system, indicate, alwaysOff }
@@ -175,8 +204,11 @@ struct Runtime: Codable, Equatable {
     var state: ChargeState = .charging
     var calibrationStartSnapshot: BatterySnapshot?
     var macOSPastLimitSince: Date?
-    // ponytail: `.distantFuture` stands for "until turned off" (https://github.com/Vlor999/chargekeeper/issues/56)
-    var keepAwakeUntil: Date?
+    private var keepAwakeUntil: Date?
+    var keepAwake: KeepAwake {
+        get { KeepAwake(wireUntil: keepAwakeUntil) }
+        set { keepAwakeUntil = newValue.wireUntil }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil

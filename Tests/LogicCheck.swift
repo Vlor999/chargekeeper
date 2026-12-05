@@ -1029,21 +1029,21 @@ func configWithoutLogSettingsDecodesDefaults() {
 let awakeNow = d("2026-11-20T14:30:00Z")
 
 func keepAwakeEndIsAbsoluteOrNever() {
-    assert(keepAwakeEnd(.m30, now: awakeNow) == d("2026-11-20T15:00:00Z") && keepAwakeEnd(.h4, now: awakeNow) == d("2026-11-20T18:30:00Z"))
-    assert(keepAwakeEnd(.untilOff, now: awakeNow) == .distantFuture)
+    assert(keepAwakeEnd(.m30, now: awakeNow) == .until(d("2026-11-20T15:00:00Z")) && keepAwakeEnd(.h4, now: awakeNow) == .until(d("2026-11-20T18:30:00Z")))
+    assert(keepAwakeEnd(.untilOff, now: awakeNow) == .untilTurnedOff)
 }
 
 func keepAwakeExpiresAtItsEnd() {
-    let awakeEnd = keepAwakeEnd(.h1, now: awakeNow)
-    assert(keepAwakeUntil(awakeEnd, now: awakeEnd.addingTimeInterval(-1), adapter: true, percent: 50, minBattery: 20) == awakeEnd)
-    assert(keepAwakeUntil(awakeEnd, now: awakeEnd, adapter: true, percent: 50, minBattery: 20) == nil, "a restart after the end finds it expired")
-    assert(keepAwakeUntil(nil, now: awakeNow, adapter: true, percent: 50, minBattery: 20) == nil)
+    let awakeEnd = d("2026-11-20T15:30:00Z")
+    assert(keepAwakeUntil(.until(awakeEnd), now: awakeEnd.addingTimeInterval(-1), adapter: true, percent: 50, minBattery: 20) == .until(awakeEnd))
+    assert(keepAwakeUntil(.until(awakeEnd), now: awakeEnd, adapter: true, percent: 50, minBattery: 20) == .off, "a restart after the end finds it expired")
+    assert(keepAwakeUntil(.off, now: awakeNow, adapter: true, percent: 50, minBattery: 20) == .off)
 }
 
 func keepAwakeStopsOnBatteryBelowThreshold() {
-    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: false, percent: 20, minBattery: 20) == .distantFuture)
-    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: false, percent: 19, minBattery: 20) == nil)
-    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .distantFuture)
+    assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: false, percent: 20, minBattery: 20) == .untilTurnedOff)
+    assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: false, percent: 19, minBattery: 20) == .off)
+    assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .untilTurnedOff)
 }
 
 func lidClosedKeepAwakeAddsSleepDisabledReason() {
@@ -1070,15 +1070,37 @@ func keepAwakeBatteryThresholdIsClamped() {
 }
 
 func keepAwakeSurvivesUpdateRestartOnly() {
-    assert(keepAwakeAtStart(.distantFuture, updateRestart: true) == .distantFuture)
-    assert(keepAwakeAtStart(.distantFuture, updateRestart: false) == nil && keepAwakeAtStart(nil, updateRestart: true) == nil)
+    assert(keepAwakeAtStart(.untilTurnedOff, updateRestart: true) == .untilTurnedOff && keepAwakeAtStart(.until(awakeNow), updateRestart: true) == .until(awakeNow))
+    assert(keepAwakeAtStart(.untilTurnedOff, updateRestart: false) == .off && keepAwakeAtStart(.until(awakeNow), updateRestart: false) == .off)
+    assert(keepAwakeAtStart(.off, updateRestart: true) == .off)
 }
 
 func keepAwakeOffAndForeverSurviveEncoding() {
     if case .keepAwake(nil)? = try? JSONDecoder().decode(Command.self, from: JSONEncoder().encode(Command.stopKeepAwake)) {} else { assert(false) }
-    var awakeRuntime = Runtime(); awakeRuntime.keepAwakeUntil = .distantFuture
-    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(awakeRuntime)) == awakeRuntime)
-    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(Runtime())).keepAwakeUntil == nil)
+    for keepAwake in [KeepAwake.off, .until(awakeNow), .untilTurnedOff] {
+        var awakeRuntime = Runtime(); awakeRuntime.keepAwake = keepAwake
+        assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(awakeRuntime)).keepAwake == keepAwake)
+    }
+}
+
+func runtimeWithKeepAwake(saved keepAwakeUntil: Any?) -> Runtime {
+    var saved = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Runtime())) as! [String: Any]
+    saved["keepAwakeUntil"] = keepAwakeUntil
+    return try! JSONDecoder().decode(Runtime.self, from: JSONSerialization.data(withJSONObject: saved))
+}
+
+func savedKeepAwakeUntilDecodesToTheThreeStates() {
+    assert(runtimeWithKeepAwake(saved: Date.distantFuture.timeIntervalSinceReferenceDate).keepAwake == .untilTurnedOff)
+    assert(runtimeWithKeepAwake(saved: awakeNow.timeIntervalSinceReferenceDate).keepAwake == .until(awakeNow))
+    assert(runtimeWithKeepAwake(saved: nil).keepAwake == .off && runtimeWithKeepAwake(saved: NSNull()).keepAwake == .off)
+}
+
+func keepAwakeKeepsItsWireField() {
+    var runtime = Runtime(); runtime.keepAwake = .untilTurnedOff
+    let saved = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(runtime)) as! [String: Any]
+    assert(saved["keepAwakeUntil"] as? Double == Date.distantFuture.timeIntervalSinceReferenceDate)
+    runtime.keepAwake = .until(awakeNow)
+    assert(wireKeys(runtime).contains("keepAwakeUntil") && !wireKeys(Runtime()).contains("keepAwakeUntil"))
 }
 
 func strayDisableSleepIsWarned() {
@@ -1546,6 +1568,8 @@ let checks: [() -> Void] = [
     keepAwakeBatteryThresholdIsClamped,
     keepAwakeSurvivesUpdateRestartOnly,
     keepAwakeOffAndForeverSurviveEncoding,
+    savedKeepAwakeUntilDecodesToTheThreeStates,
+    keepAwakeKeepsItsWireField,
     strayDisableSleepIsWarned,
     reenableSleepCommandRoundTrips,
     straySleepWarningIsTranslated,

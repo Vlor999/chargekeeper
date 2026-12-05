@@ -46,13 +46,13 @@ final class Daemon {
         log("start: inhibit=\(hw.inhibitKey ?? "-") discharge=\(hw.dischargeKey ?? "-") nativeMCL=\(hw.native)")
         let previousRunEndedWithoutStop = stateFileExistedAtStart && s.runtime.state != .exit
         if previousRunEndedWithoutStop {
-            log("previous run ended without a stop (state \(s.runtime.state.rawValue)): sleep setting reset, keep awake \(s.runtime.keepAwakeUntil == nil ? "off" : "kept (update restart)")", .warn)
+            log("previous run ended without a stop (state \(s.runtime.state.rawValue)): sleep setting reset, keep awake \(s.runtime.keepAwake.isOn ? "kept (update restart)" : "off")", .warn)
         }
     }
 
     private func recoverFromPreviousRun() {
         _ = setSystemSleepDisabled(false)
-        s.runtime.keepAwakeUntil = keepAwakeAtStart(s.runtime.keepAwakeUntil, updateRestart: s.updateRestart)
+        s.runtime.keepAwake = keepAwakeAtStart(s.runtime.keepAwake, updateRestart: s.updateRestart)
         consumeUpdateRestartMarker()
     }
 
@@ -126,11 +126,12 @@ final class Daemon {
             }
         }
 
-        let until = keepAwakeUntil(s.runtime.keepAwakeUntil, now: now, adapter: rd.adapter, percent: rd.percent, minBattery: s.config.keepAwakeMinBattery)
-        if let was = s.runtime.keepAwakeUntil, until == nil { record(was > now ? HistoryEntry(event: .keepAwakeLowBattery, percent: rd.percent) : HistoryEntry(event: .keepAwakeTimeUp)) }
-        let heldUntil = heldKeepAwakeUntil(until)
-        s.runtime.keepAwakeUntil = heldUntil
-        let noSleep = sleepDisabledWanted(s.config, a, state: s.runtime.state, adapter: rd.adapter, keepAwake: heldUntil != nil)
+        let was = s.runtime.keepAwake
+        let checked = keepAwakeUntil(was, now: now, adapter: rd.adapter, percent: rd.percent, minBattery: s.config.keepAwakeMinBattery)
+        if was.isOn, !checked.isOn { record(was.hasEnded(at: now) ? HistoryEntry(event: .keepAwakeTimeUp) : HistoryEntry(event: .keepAwakeLowBattery, percent: rd.percent)) }
+        let held = heldKeepAwake(checked)
+        s.runtime.keepAwake = held
+        let noSleep = sleepDisabledWanted(s.config, a, state: s.runtime.state, adapter: rd.adapter, keepAwake: held.isOn)
         if noSleep != sleepDisabled, setSystemSleepDisabled(noSleep) { sleepDisabled = noSleep; log("sleep \(noSleep ? "disabled" : "enabled")") }
         save()
     }
@@ -156,9 +157,9 @@ final class Daemon {
         }
     }
 
-    private func heldKeepAwakeUntil(_ until: Date?) -> Date? {
-        guard awake.setHeld(until != nil) else { record(HistoryEntry(event: .keepAwakeFailed)); return nil }
-        return until
+    private func heldKeepAwake(_ keepAwake: KeepAwake) -> KeepAwake {
+        guard awake.setHeld(keepAwake.isOn) else { record(HistoryEntry(event: .keepAwakeFailed)); return .off }
+        return keepAwake
     }
 
     func readAppleChargeLimit() {
@@ -236,13 +237,13 @@ final class Daemon {
         case .led(let c): s.runtime.ledOverride = c
         case .lowPower(let on): pmset(["-a", "lowpowermode", on ? "1" : "0"])
         case .highPower(let on): pmset(["-a", "powermode", on ? "2" : "0"])
-        case .keepAwake(let d): s.runtime.keepAwakeUntil = d.map { keepAwakeEnd($0, now: Date()) }
+        case .keepAwake(let d): s.runtime.keepAwake = d.map { keepAwakeEnd($0, now: Date()) } ?? .off
         }
     }
 
     private func reenableSleepIfNotWanted() {
         let wanted = sleepDisabledWanted(s.config, resetOnRestart.lastAction ?? .hold(at: reading.percent), state: s.runtime.state, adapter: reading.adapter,
-                                         keepAwake: s.runtime.keepAwakeUntil != nil)
+                                         keepAwake: s.runtime.keepAwake.isOn)
         guard !wanted else { return log("sleep reset refused: the service needs sleep disabled", .warn) }
         if setSystemSleepDisabled(false) { sleepDisabled = false; log("sleep enabled (reset from the app)") }
     }
@@ -298,7 +299,7 @@ final class Daemon {
         power.stopForServiceExit()
         hw.shutdown(keepLimit: s.config.keepLimitWhenStopped, limit: s.config.limit)
         releaseSleepHolds()
-        s.runtime.keepAwakeUntil = nil
+        s.runtime.keepAwake = .off
         s.runtime.state = .exit
         save()
         unlink(socketPath)
