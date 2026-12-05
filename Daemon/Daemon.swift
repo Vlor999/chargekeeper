@@ -216,7 +216,7 @@ final class Daemon {
         case .status, .healthHistory: break
         case .reenableSleepIfNotWanted: reenableSleepIfNotWanted()
         case .setConfig(var c):
-            c.limit = clamp(c.limit, 20, 100)
+            c.limit = clampedChargeLimit(c.limit)
             c.idleRange = clamp(c.idleRange, 1, 30)
             c.maxTemp = min(max(c.maxTemp, 25), 50)
             c.logDays = clamp(c.logDays, logRetentionDaysRange.lowerBound, logRetentionDaysRange.upperBound)
@@ -226,9 +226,9 @@ final class Daemon {
             s.config = c
             if logChanged { DiagnosticLog.configure(c) }
             power.applySetting(c.powerInterval)
-        case .setLimit(let n): s.config.limit = clamp(n, 20, 100)
+        case .setLimit(let n): s.config.limit = clampedChargeLimit(n)
         case .discharge(let on): s.runtime.discharge = on
-        case .dischargeTo(let n): s.config.limit = clamp(n, 20, 100); s.runtime.discharge = true
+        case .dischargeTo(let n): s.config.limit = clampedChargeLimit(n); s.runtime.discharge = true
         case .topUp(let on): s.runtime.topUp = on
         case .calibrate(let on):
             let runningCalibrationBaseline = s.runtime.calibration != nil ? s.runtime.calibrationStartSnapshot : nil

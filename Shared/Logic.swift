@@ -69,11 +69,15 @@ func resumeFromPause(_ r: inout Runtime) {
     r.holdLevel = nil
 }
 
+func clampedChargeLimit(_ n: Int) -> Int {
+    min(max(n, chargeLimitPercentRange.lowerBound), chargeLimitPercentRange.upperBound)
+}
+
 func pauseEnds(on cmd: Command, limit: Int) -> Bool {
     switch cmd {
-    case .setLimit(let n): n != limit
+    case .setLimit(let n): clampedChargeLimit(n) != limit
     case .dischargeTo, .topUp(true), .calibrate(true): true
-    case .setConfig(let c): c.limit != limit
+    case .setConfig(let c): clampedChargeLimit(c.limit) != limit
     default: false
     }
 }
