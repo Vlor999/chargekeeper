@@ -893,6 +893,11 @@ func statusFetchRunsNowAfterTheGapElseWaitsForTheRest() {
     assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(0.25)) == minSecondsBetweenStatusFetches - 0.25)
 }
 
+func statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack() {
+    let now = Date(timeIntervalSince1970: 100)
+    assert(statusFetchDelay(lastFetch: now.addingTimeInterval(3600), now: now) == minSecondsBetweenStatusFetches)
+}
+
 func statusFetchFollowsOpenWindowsElseOnlyWaitingBanners() {
     assert(statusFetch(windowOpen: true, bannerWaiting: false) == .withPowerHistory)
     assert(statusFetch(windowOpen: true, bannerWaiting: true) == .withPowerHistory)
@@ -1435,6 +1440,7 @@ let checks: [() -> Void] = [
     statusChangeIgnoresOnlyTheSnapshotReadTime,
     statusFetchRunsNowAfterTheGapElseWaitsForTheRest,
     statusFetchFollowsOpenWindowsElseOnlyWaitingBanners,
+    statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack,
     healthHistoryRidesOnlyInItsReply,
     olderHealthPayloadsDecode,
     healthRangeStartsThreeMonthsOrOneYearBack,
