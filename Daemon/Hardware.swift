@@ -130,20 +130,20 @@ private func sanitizedDeviceName(_ raw: String) -> String {
     String(raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(usbDeviceNameMaxLength).map(Character.init))
 }
 
-private func usbRegistryAncestors(_ device: io_registry_entry_t) -> [USBRegistryAncestor] {
-    var ancestors: [USBRegistryAncestor] = []
+private func macUSBCPortAbove(_ device: io_registry_entry_t) -> (port: Int, behindHub: Bool)? {
     var child = device
     IOObjectRetain(child)
+    var entriesBetween = 0
     while true {
         var parent: io_registry_entry_t = 0
         let found = IORegistryEntryGetParentEntry(child, kIOServicePlane, &parent) == KERN_SUCCESS
         IOObjectRelease(child)
-        guard found else { return ancestors }
+        guard found else { return nil }
         if let number = macUSBCPortNumber(parent) {
             IOObjectRelease(parent)
-            return ancestors + [.macUSBCPort(number)]
+            return (number, entriesBetween > 0)
         }
-        ancestors.append(.otherEntry)
+        entriesBetween += 1
         child = parent
     }
 }
@@ -162,7 +162,8 @@ private func usbDeviceNamesByPortIndex() -> [Int: String] {
     var devices: [USBDeviceInRegistry] = []
     while case let d = IOIteratorNext(it), d != 0 {
         defer { IOObjectRelease(d) }
-        devices.append(USBDeviceInRegistry(device: usbDevice(d), ancestors: usbRegistryAncestors(d)))
+        let above = macUSBCPortAbove(d)
+        devices.append(USBDeviceInRegistry(device: usbDevice(d), macUSBCPort: above?.port, behindHub: above?.behindHub ?? false))
     }
     return usbDeviceNamesByMacPort(devices)
 }

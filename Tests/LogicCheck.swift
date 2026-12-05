@@ -1360,56 +1360,31 @@ func systemLanguageFollowsThePreferredLanguage() {
     assert(AppLanguage.fr.resolved(preferred: "en-US") == .fr && AppLanguage.en.resolved(preferred: "fr-FR") == .en)
 }
 
+func usbEntry(_ name: String?, port: Int?, behindHub: Bool = true, isHub: Bool = false, milliamps: Int = 0) -> USBDeviceInRegistry {
+    USBDeviceInRegistry(device: USBDevice(isHub: isHub, productName: name, powerSinkMilliamps: milliamps), macUSBCPort: port, behindHub: behindHub)
+}
+
 func deviceOnAMacPortIsNamedAfterThatPort() {
-    let phone = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "iPhone", powerSinkMilliamps: 500), ancestors: [.macUSBCPort(2), .otherEntry])
-    assert(usbDeviceNamesByMacPort([phone]) == [2: "iPhone"])
+    assert(usbDeviceNamesByMacPort([usbEntry("iPhone", port: 2, behindHub: false, milliamps: 500)]) == [2: "iPhone"])
+    assert(usbDeviceNamesByMacPort([usbEntry("Keyboard", port: 1, behindHub: false)]) == [1: "Keyboard"])
 }
 
-func deviceBehindAHubIsNamedAfterTheMacPortOfTheHub() {
-    let hub = USBDeviceInRegistry(device: USBDevice(isHub: true, productName: "USB2.0 Hub", powerSinkMilliamps: 100), ancestors: [.macUSBCPort(1), .otherEntry])
-    let phone = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "iPhone", powerSinkMilliamps: 500),
-                                    ancestors: [.otherEntry, .otherEntry, .otherEntry, .macUSBCPort(1), .otherEntry])
-    assert(usbDeviceNamesByMacPort([hub, phone]) == [1: "iPhone"])
-}
-
-func deviceBehindTwoHubsIsNamedAfterTheMacPortOfTheOuterHub() {
-    let dockHub = USBDeviceInRegistry(device: USBDevice(isHub: true, productName: "Dock", powerSinkMilliamps: 0), ancestors: [.macUSBCPort(3)])
-    let innerHub = USBDeviceInRegistry(device: USBDevice(isHub: true, productName: "Hub", powerSinkMilliamps: 0),
-                                       ancestors: [.otherEntry, .otherEntry, .otherEntry, .macUSBCPort(3)])
-    let watch = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "Watch", powerSinkMilliamps: 500),
-                                    ancestors: [.otherEntry, .otherEntry, .otherEntry, .otherEntry, .otherEntry, .otherEntry, .macUSBCPort(3), .otherEntry])
-    assert(usbDeviceNamesByMacPort([dockHub, innerHub, watch]) == [3: "Watch"])
-}
-
-func onlyHubsOnAPortGiveItNoName() {
-    let hub = USBDeviceInRegistry(device: USBDevice(isHub: true, productName: "USB2.0 Hub", powerSinkMilliamps: 100), ancestors: [.macUSBCPort(1)])
-    assert(usbDeviceNamesByMacPort([hub]).isEmpty)
-}
-
-func deviceOutsideAnyMacUSBCPortIsNotNamed() {
-    let internalDevice = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "Keyboard", powerSinkMilliamps: 100), ancestors: [.otherEntry, .otherEntry])
-    assert(usbDeviceNamesByMacPort([internalDevice]).isEmpty)
+func hubsAndDevicesOutsideAMacPortNameNoPort() {
+    let hub = usbEntry("USB2.0 Hub", port: 1, behindHub: false, isHub: true, milliamps: 100)
+    let internalDevice = usbEntry("Keyboard", port: nil, behindHub: false, milliamps: 100)
+    assert(usbDeviceNamesByMacPort([hub, internalDevice]).isEmpty)
 }
 
 func deviceWithTheLargestPowerSinkNamesAPortSharedBehindAHub() {
-    let keyboard = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "Keyboard", powerSinkMilliamps: 100), ancestors: [.otherEntry, .macUSBCPort(2)])
-    let phone = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "iPhone", powerSinkMilliamps: 1500), ancestors: [.otherEntry, .macUSBCPort(2)])
-    let mouse = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "Mouse", powerSinkMilliamps: 100), ancestors: [.otherEntry, .macUSBCPort(2)])
-    assert(usbDeviceNamesByMacPort([keyboard, phone, mouse]) == [2: "iPhone"])
-    assert(usbDeviceNamesByMacPort([mouse, phone, keyboard]) == [2: "iPhone"])
+    let devices = [usbEntry("Keyboard", port: 2, milliamps: 100), usbEntry("iPhone", port: 2, milliamps: 1500), usbEntry(nil, port: 2, milliamps: 2000)]
+    assert(usbDeviceNamesByMacPort(devices) == [2: "iPhone"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [2: "iPhone"])
 }
 
 func equalPowerSinksNameThePortAfterTheFirstNameInAnyOrder() {
-    let keyboard = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "Keyboard", powerSinkMilliamps: 100), ancestors: [.otherEntry, .macUSBCPort(2)])
-    let mouse = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "Mouse", powerSinkMilliamps: 100), ancestors: [.otherEntry, .macUSBCPort(2)])
-    assert(usbDeviceNamesByMacPort([keyboard, mouse]) == [2: "Keyboard"])
-    assert(usbDeviceNamesByMacPort([mouse, keyboard]) == [2: "Keyboard"])
-}
-
-func unnamedDeviceLeavesThePortToANamedOne() {
-    let unnamed = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: nil, powerSinkMilliamps: 900), ancestors: [.otherEntry, .macUSBCPort(1)])
-    let mouse = USBDeviceInRegistry(device: USBDevice(isHub: false, productName: "Mouse", powerSinkMilliamps: 100), ancestors: [.otherEntry, .macUSBCPort(1)])
-    assert(usbDeviceNamesByMacPort([unnamed, mouse]) == [1: "Mouse"])
+    let devices = [usbEntry("Mouse", port: 2, milliamps: 100), usbEntry("Keyboard", port: 2, milliamps: 100)]
+    assert(usbDeviceNamesByMacPort(devices) == [2: "Keyboard"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [2: "Keyboard"])
 }
 
 let checks: [() -> Void] = [
@@ -1583,13 +1558,9 @@ let checks: [() -> Void] = [
     unknownOrMissingSavedLanguageReadsAsSystem,
     systemLanguageFollowsThePreferredLanguage,
     deviceOnAMacPortIsNamedAfterThatPort,
-    deviceBehindAHubIsNamedAfterTheMacPortOfTheHub,
-    deviceBehindTwoHubsIsNamedAfterTheMacPortOfTheOuterHub,
-    onlyHubsOnAPortGiveItNoName,
-    deviceOutsideAnyMacUSBCPortIsNotNamed,
+    hubsAndDevicesOutsideAMacPortNameNoPort,
     deviceWithTheLargestPowerSinkNamesAPortSharedBehindAHub,
     equalPowerSinksNameThePortAfterTheFirstNameInAnyOrder,
-    unnamedDeviceLeavesThePortToANamedOne,
 ]
 for check in checks { check() }
 print("logic ok")

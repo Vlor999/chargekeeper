@@ -6,19 +6,10 @@ struct USBDevice: Equatable {
     var powerSinkMilliamps: Int
 }
 
-enum USBRegistryAncestor: Equatable {
-    case macUSBCPort(Int)
-    case otherEntry
-}
-
 struct USBDeviceInRegistry: Equatable {
     var device: USBDevice
-    var ancestors: [USBRegistryAncestor]
-
-    var macUSBCPort: Int? {
-        for ancestor in ancestors { if case let .macUSBCPort(number) = ancestor { return number } }
-        return nil
-    }
+    var macUSBCPort: Int?
+    var behindHub: Bool
 }
 
 func usbDeviceNamesByMacPort(_ devices: [USBDeviceInRegistry]) -> [Int: String] {
