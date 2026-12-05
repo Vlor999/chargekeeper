@@ -92,6 +92,7 @@ let french: [String: String] = [
     "Stopped": "Arrêté",
     "Paused": "En pause",
     "%@ %% reached": "%@ %% atteint",
+    "%@ %% held until unplugged": "%@ %% maintenu jusqu'au débranchement",
     "%@ to %@ %%": "%@ jusqu'à %@ %%",
     "Step %d/%d": "Étape %d/%d",
     "Charge to %@ %%": "Charge à %@ %%",

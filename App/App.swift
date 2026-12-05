@@ -357,6 +357,7 @@ extension Status {
         let r = runtime
         let to = { (t: Int) in eta(toPercent: t).map { tr("%@ to %@ %%", $0, number(Double(t))) } }
         switch r.state {
+        case .pause where r.chargingPaused: return (tr("Paused"), tr("%@ %% held until unplugged", number(Double(r.holdLevel ?? percent))))
         case .pause: return (tr("Paused"), tr("%@ %% reached", number(Double(config.limit))))
         case .charging: return (r.state.label, to(config.limit))
         case .topup: return (r.state.label, to(100))
@@ -506,6 +507,7 @@ struct MenuView: View {
         HStack {
             Button(r.calibration == nil ? tr("Start Calibration") : tr("Stop Calibration")) { m.run(.calibrate(r.calibration == nil)) }
             Button(tr("Pause")) { m.run(.pause) }
+                .disabled(!pauseAllowed(r, adapter: s.adapter))
         }
         VStack(alignment: .leading, spacing: 2) {
             HStack {

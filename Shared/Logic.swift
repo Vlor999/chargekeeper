@@ -34,6 +34,54 @@ func decide(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     return action
 }
 
+func pauseAllowed(_ r: Runtime, adapter: Bool) -> Bool {
+    adapter && r.calibration == nil && !r.topUp
+}
+
+func pauseCharging(_ r: inout Runtime, adapter: Bool) {
+    guard pauseAllowed(r, adapter: adapter) else { return }
+    r.chargingPaused = true
+    r.discharge = false
+    r.holdLevel = nil
+}
+
+func endPause(_ r: inout Runtime) {
+    guard r.chargingPaused else { return }
+    r.chargingPaused = false
+    r.returnsToLimitAfterPause = true
+    r.holdLevel = nil
+}
+
+func clearPause(_ r: inout Runtime) {
+    r.chargingPaused = false
+    r.returnsToLimitAfterPause = false
+}
+
+func pauseAtStart(_ r: Runtime, updateRestart: Bool) -> Runtime {
+    var started = r
+    if !updateRestart { clearPause(&started) }
+    return started
+}
+
+func resumeFromPause(_ r: inout Runtime) {
+    guard r.chargingPaused || r.returnsToLimitAfterPause else { return }
+    clearPause(&r)
+    r.holdLevel = nil
+}
+
+func clampedChargeLimit(_ n: Int) -> Int {
+    min(max(n, chargeLimitPercentRange.lowerBound), chargeLimitPercentRange.upperBound)
+}
+
+func pauseEnds(on cmd: Command, limit: Int) -> Bool {
+    switch cmd {
+    case .setLimit(let n): clampedChargeLimit(n) != limit
+    case .dischargeTo, .topUp(true), .calibrate(true): true
+    case .setConfig(let c): clampedChargeLimit(c.limit) != limit
+    default: false
+    }
+}
+
 private func hold(_ level: Int, _ r: inout Runtime) -> Action {
     if r.holdLevel == nil { r.holdLevel = level }
     return .hold(at: r.holdLevel!)
@@ -41,7 +89,8 @@ private func hold(_ level: Int, _ r: inout Runtime) -> Action {
 
 private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let pct = i.percent
-    if !i.adapter { r.topUp = false }
+    if !i.adapter { r.topUp = false; endPause(&r) }
+    if pct <= c.limit || r.topUp || r.calibration != nil { r.returnsToLimitAfterPause = false }
     if r.discharge && pct <= c.limit { r.discharge = false }
 
     if let phase = r.calibration, let action = calibrationAction(phase, c, &r, i) { return action }
@@ -56,6 +105,11 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
         return pct >= 100 ? hold(100, &r) : .charge(to: 100)
     }
 
+    if r.chargingPaused && !r.discharge {
+        r.state = .pause
+        return hold(pct, &r)
+    }
+
     if pct > c.limit && (r.discharge || c.drainAboveLimitOnAdapter) {
         r.state = .discharging
         return .discharge
@@ -63,7 +117,7 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     if pct >= c.limit {
         r.isRefillingToLimit = false
         r.state = .pause
-        return hold(pct, &r)
+        return hold(r.returnsToLimitAfterPause && c.limit >= nativeChargeLimitPercentRange.lowerBound ? c.limit : pct, &r)
     }
 
     updateHeatBlock(c, &r, i)
@@ -273,14 +327,14 @@ struct NoticeLatch: Equatable {
     var previousLimit: Int?
 }
 
-func serviceNotices(from prev: ChargeState, to now: ChargeState, adapter: Bool, limit: Int, latch l: inout NoticeLatch) -> [ServiceNotice] {
+func serviceNotices(from prev: ChargeState, to now: ChargeState, adapter: Bool, limit: Int, chargingPaused: Bool = false, latch l: inout NoticeLatch) -> [ServiceNotice] {
     let limitChanged = l.previousLimit != limit
     l.previousLimit = limit
     if limitChanged || !adapter { l.limitNoticeSent = false }
     guard adapter else { return [] }
     var out: [ServiceNotice] = []
     if heatProtectStarted(from: prev, to: now) { out.append(.heatProtect) }
-    if limitReached(from: prev, to: now, limitChanged: limitChanged) && !l.limitNoticeSent {
+    if !chargingPaused && limitReached(from: prev, to: now, limitChanged: limitChanged) && !l.limitNoticeSent {
         l.limitNoticeSent = true
         out.append(.limitReached)
     }

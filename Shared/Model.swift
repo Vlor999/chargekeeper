@@ -205,13 +205,23 @@ struct Runtime: Codable, Equatable {
     var calibrationStartSnapshot: BatterySnapshot?
     var macOSPastLimitSince: Date?
     private var keepAwakeUntil: Date?
+    private var paused: Bool?
+    var chargingPaused: Bool {
+        get { paused ?? false }
+        set { paused = newValue ? true : nil }
+    }
+    private var pauseEnded: Bool?
+    var returnsToLimitAfterPause: Bool {
+        get { pauseEnded ?? false }
+        set { pauseEnded = newValue ? true : nil }
+    }
     var keepAwake: KeepAwake {
         get { KeepAwake(wireUntil: keepAwakeUntil) }
         set { keepAwakeUntil = newValue.wireUntil }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil
+        case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil, paused, pauseEnded
         case isRefillingToLimit = "idleRecharge", calibrationStartSnapshot = "calibrationBefore", macOSPastLimitSince = "pastLimitSince"
     }
 }

@@ -53,6 +53,7 @@ final class Daemon {
     private func recoverFromPreviousRun() {
         _ = setSystemSleepDisabled(false)
         s.runtime.keepAwake = keepAwakeAtStart(s.runtime.keepAwake, updateRestart: s.updateRestart)
+        s.runtime = pauseAtStart(s.runtime, updateRestart: s.updateRestart)
         consumeUpdateRestartMarker()
     }
 
@@ -119,7 +120,8 @@ final class Daemon {
         if let held = pastLimitEpisode(reading, since: &s.runtime.macOSPastLimitSince, now: now) {
             record(HistoryEntry(event: .chargedPastLimit, percent: held))
         }
-        for n in serviceNotices(from: prev, to: s.runtime.state, adapter: rd.adapter, limit: s.config.limit, latch: &resetOnRestart.notices) {
+        for n in serviceNotices(from: prev, to: s.runtime.state, adapter: rd.adapter, limit: s.config.limit, chargingPaused: s.runtime.chargingPaused,
+                                     latch: &resetOnRestart.notices) {
             switch n {
             case .heatProtect: record(HistoryEntry(event: .heatProtect, temperature: rd.temperature)); notify_post(DarwinNotification.heatProtect.name)
             case .limitReached: notify_post(DarwinNotification.limitReached.name)
@@ -209,11 +211,12 @@ final class Daemon {
     func mutate(_ cmd: Command, from source: CommandSource = .user) {
         let limit = s.config.limit
         defer { if source == .user && s.config.limit != limit { record(HistoryEntry(event: .limitChanged, percent: s.config.limit)) } }
+        if pauseEnds(on: cmd, limit: limit) { resumeFromPause(&s.runtime) }
         switch cmd {
         case .status, .healthHistory: break
         case .reenableSleepIfNotWanted: reenableSleepIfNotWanted()
         case .setConfig(var c):
-            c.limit = clamp(c.limit, 20, 100)
+            c.limit = clampedChargeLimit(c.limit)
             c.idleRange = clamp(c.idleRange, 1, 30)
             c.maxTemp = min(max(c.maxTemp, 25), 50)
             c.logDays = clamp(c.logDays, logRetentionDaysRange.lowerBound, logRetentionDaysRange.upperBound)
@@ -223,9 +226,9 @@ final class Daemon {
             s.config = c
             if logChanged { DiagnosticLog.configure(c) }
             power.applySetting(c.powerInterval)
-        case .setLimit(let n): s.config.limit = clamp(n, 20, 100)
+        case .setLimit(let n): s.config.limit = clampedChargeLimit(n)
         case .discharge(let on): s.runtime.discharge = on
-        case .dischargeTo(let n): s.config.limit = clamp(n, 20, 100); s.runtime.discharge = true
+        case .dischargeTo(let n): s.config.limit = clampedChargeLimit(n); s.runtime.discharge = true
         case .topUp(let on): s.runtime.topUp = on
         case .calibrate(let on):
             let runningCalibrationBaseline = s.runtime.calibration != nil ? s.runtime.calibrationStartSnapshot : nil
@@ -233,7 +236,7 @@ final class Daemon {
             s.runtime.phaseStart = Date()
             s.runtime.calibrationStartSnapshot = on ? runningCalibrationBaseline ?? snapshot(reading) : nil
             record(HistoryEntry(event: on ? .calibrationStarted : .calibrationStopped))
-        case .pause: s.config.limit = clamp(reading.percent, 20, 100); s.runtime.discharge = false
+        case .pause: pauseCharging(&s.runtime, adapter: reading.adapter)
         case .led(let c): s.runtime.ledOverride = c
         case .lowPower(let on): pmset(["-a", "lowpowermode", on ? "1" : "0"])
         case .highPower(let on): pmset(["-a", "powermode", on ? "2" : "0"])
@@ -300,6 +303,7 @@ final class Daemon {
         hw.shutdown(keepLimit: s.config.keepLimitWhenStopped, limit: s.config.limit)
         releaseSleepHolds()
         s.runtime.keepAwake = .off
+        clearPause(&s.runtime)
         s.runtime.state = .exit
         save()
         unlink(socketPath)

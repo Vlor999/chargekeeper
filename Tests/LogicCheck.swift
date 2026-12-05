@@ -316,6 +316,7 @@ func menuAndNotificationStringsAreTranslated() {
     assert(tr("Calibration paused") == "Calibration en pause" && tr("Calibration needs the adapter") == "Calibration en attente de l'adaptateur")
     assert(tr("%@ min left", "35") == "encore 35 min" && tr("Step %d/%d", 2, 5) == "Étape 2/5")
     assert(tr("Before: %@", "4210 mAh") == "Avant : 4210 mAh" && tr("%@ %% reached", "80") == "80 % atteint")
+    assert(tr("%@ %% held until unplugged", "83") == "83 % maintenu jusqu'au débranchement")
     assert(localizedHistory(HistoryEntry(event: .chargedPastLimit, percent: 85)) == "macOS a chargé la batterie au-delà de 85\u{00A0}%")
     assert(localizedHistory(HistoryEntry(event: .chargedPastLimit)) == "macOS a chargé la batterie au-delà de la limite")
     assert(tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.")
@@ -1442,6 +1443,199 @@ func ticksRunOnlyInFullWakeAndHoldsFailSafe() {
     assert(tickGate(systemCapabilities: nil, willSleepPending: true) == .holdReleasingSleepHolds)
 }
 
+func pauseHoldsTheCurrentLevelWithoutChangingTheLimit() {
+    var c = Config(); c.limit = 80; c.drainAboveLimitOnAdapter = true
+    var r = Runtime()
+    _ = tick(c, &r, 83)
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83) && r.state == .pause && r.chargingPaused && c.limit == 80)
+    r = Runtime()
+    assert(tick(c, &r, 60) == .charge(to: 80))
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60) && tick(c, &r, 60) == .hold(at: 60) && c.limit == 80)
+}
+
+func pauseEndsWhenTheAdapterIsPluggedInAgain() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+    assert(tick(c, &r, 59, ac: false) == .charge(to: 80) && !r.chargingPaused)
+    assert(tick(c, &r, 59) == .charge(to: 80) && r.state == .charging)
+}
+
+func pauseOnBatteryChangesNothing() {
+    var r = Runtime(); r.discharge = true
+    let before = r
+    pauseCharging(&r, adapter: false)
+    assert(r == before)
+}
+
+func manualDischargeOverridesAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 85) == .hold(at: 85))
+    r.discharge = true
+    assert(tick(c, &r, 85) == .discharge && tick(c, &r, 80) == .hold(at: 80) && r.chargingPaused)
+}
+
+func pauseDuringManualDischargeStopsTheDischarge() {
+    var c = Config(); c.limit = 80
+    var r = Runtime(); r.discharge = true
+    assert(tick(c, &r, 90) == .discharge)
+    pauseCharging(&r, adapter: true)
+    assert(!r.discharge && tick(c, &r, 90) == .hold(at: 90) && r.state == .pause)
+}
+
+func pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    assert(tick(c, &r, 80) == .hold(at: 80))
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 84) == .hold(at: 84))
+}
+
+func replugAfterAPauseHoldsTheSavedLimit() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83))
+    assert(tick(c, &r, 83, ac: false) == .charge(to: 80))
+    assert(tick(c, &r, 83) == .hold(at: 80) && tick(c, &r, 81) == .hold(at: 80) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 80) == .hold(at: 80) && !r.returnsToLimitAfterPause)
+}
+
+func replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel() {
+    var c = Config(); c.limit = 70
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 75) == .hold(at: 75))
+    assert(tick(c, &r, 75, ac: false) == .charge(to: 70))
+    assert(tick(c, &r, 74) == .hold(at: 74) && tick(c, &r, 75) == .hold(at: 74) && tick(c, &r, 73) == .hold(at: 74) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 69, ac: false) == .charge(to: 70) && !r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 69) == .charge(to: 70))
+}
+
+func replugAboveTheLimitWithoutAPauseStillHoldsThatLevel() {
+    var c = Config(); c.limit = 80
+    var r = Runtime(); r.topUp = true
+    assert(tick(c, &r, 95) == .charge(to: 100))
+    assert(tick(c, &r, 95, ac: false) == .charge(to: 80))
+    assert(tick(c, &r, 95) == .hold(at: 95))
+}
+
+func limitChangeEndsThePauseAndAppliesTheNewLimit() {
+    var c = Config(); c.limit = 80
+    var changed = c; changed.limit = 75
+    assert(pauseEnds(on: .setLimit(75), limit: 80) && pauseEnds(on: .dischargeTo(70), limit: 80) && pauseEnds(on: .setConfig(changed), limit: 80))
+    assert(!pauseEnds(on: .setLimit(80), limit: 80) && !pauseEnds(on: .setConfig(c), limit: 80) && !pauseEnds(on: .pause, limit: 80))
+    var belowRange = c; belowRange.limit = 10
+    assert(!pauseEnds(on: .setLimit(10), limit: 20) && !pauseEnds(on: .setLimit(120), limit: 100) && !pauseEnds(on: .setConfig(belowRange), limit: 20))
+    assert(pauseEnds(on: .topUp(true), limit: 80) && pauseEnds(on: .calibrate(true), limit: 80))
+    assert(!pauseEnds(on: .topUp(false), limit: 80) && !pauseEnds(on: .calibrate(false), limit: 80))
+    var unpaused = Runtime()
+    _ = tick(c, &unpaused, 83)
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83))
+    resumeFromPause(&r)
+    assert(tick(changed, &r, 83) == tick(changed, &unpaused, 83) && !r.chargingPaused && !r.returnsToLimitAfterPause)
+    r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+    resumeFromPause(&r); c.limit = 90
+    assert(tick(c, &r, 60) == .charge(to: 90))
+}
+
+func resumeKeepsTheHoldLevelWhenNotPaused() {
+    var r = Runtime(); r.holdLevel = 83
+    resumeFromPause(&r)
+    assert(r.holdLevel == 83)
+}
+
+func macOSChargePastTheLimitIsDetectedAfterAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    let a = tick(c, &r, 95)
+    var since: Date?
+    assert(r.returnsToLimitAfterPause && pastLimitEpisode(PastLimitReading(action: a, state: r.state, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                                            limit: c.limit, percent: 95, amperageMilliamps: 900, watts: 0), since: &since, now: at(0)) == 80)
+}
+
+func limitChangeEndsTheReturnToLimitAfterAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    assert(tick(c, &r, 83) == .hold(at: 80))
+    resumeFromPause(&r); c.limit = 82
+    assert(!r.returnsToLimitAfterPause && r.holdLevel == nil && tick(c, &r, 83) == .hold(at: 83))
+}
+
+func pauseSurvivesUpdateRestartOnly() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(pauseAtStart(r, updateRestart: true).chargingPaused && !pauseAtStart(r, updateRestart: false).chargingPaused)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    assert(pauseAtStart(r, updateRestart: true).returnsToLimitAfterPause && !pauseAtStart(r, updateRestart: false).returnsToLimitAfterPause)
+}
+
+func pauseDuringCalibrationOrTopUpChangesNothing() {
+    var calibrating = Runtime(); calibrating.calibration = .chargeFull
+    var toppingUp = Runtime(); toppingUp.topUp = true
+    for before in [calibrating, toppingUp] {
+        var r = before
+        pauseCharging(&r, adapter: true)
+        assert(r == before && !pauseAllowed(before, adapter: true))
+    }
+    assert(pauseAllowed(Runtime(), adapter: true) && !pauseAllowed(Runtime(), adapter: false))
+}
+
+func topUpOrCalibrationClearsTheReturnToLimit() {
+    var c = Config(); c.limit = 80
+    for start in [{ (r: inout Runtime) in r.topUp = true }, { (r: inout Runtime) in r.calibration = .chargeFull }] {
+        var r = Runtime()
+        pauseCharging(&r, adapter: true)
+        _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+        assert(tick(c, &r, 83) == .hold(at: 80))
+        start(&r)
+        _ = tick(c, &r, 83)
+        assert(!r.returnsToLimitAfterPause)
+    }
+}
+
+func pauseEndedSurvivesTheStateFileUntilCleared() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    assert(wireKeys(r).contains("pauseEnded") && !wireKeys(r).contains("paused"))
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).returnsToLimitAfterPause)
+    _ = tick(c, &r, 80)
+    assert(!wireKeys(r).contains("pauseEnded"))
+}
+
+func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(wireKeys(r).contains("paused"))
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).chargingPaused)
+    assert(wireKeys(Runtime()).isDisjoint(with: ["paused", "pauseEnded"]))
+    let older = #"{"discharge":false,"topUp":false,"heatBlocked":false,"idleRecharge":false,"state":"Pause"}"#
+    assert(!(try! JSONDecoder().decode(Runtime.self, from: Data(older.utf8))).chargingPaused)
+}
+
+func userPauseSendsNoLimitNotice() {
+    var latch = NoticeLatch(previousLimit: 80)
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, chargingPaused: true, latch: &latch) == [])
+    assert(serviceNotices(from: .pause, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [.limitReached])
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
@@ -1453,6 +1647,25 @@ let checks: [() -> Void] = [
     manualDischargeStopsAtLimit,
     drainAboveLimitOnAdapterDrainsThenHolds,
     idleRangeKeepsPauseUntilBelowRange,
+    pauseHoldsTheCurrentLevelWithoutChangingTheLimit,
+    pauseEndsWhenTheAdapterIsPluggedInAgain,
+    pauseOnBatteryChangesNothing,
+    manualDischargeOverridesAPause,
+    pauseDuringManualDischargeStopsTheDischarge,
+    pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel,
+    replugAfterAPauseHoldsTheSavedLimit,
+    replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
+    replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel,
+    limitChangeEndsThePauseAndAppliesTheNewLimit,
+    limitChangeEndsTheReturnToLimitAfterAPause,
+    macOSChargePastTheLimitIsDetectedAfterAPause,
+    resumeKeepsTheHoldLevelWhenNotPaused,
+    pauseSurvivesUpdateRestartOnly,
+    pauseDuringCalibrationOrTopUpChangesNothing,
+    topUpOrCalibrationClearsTheReturnToLimit,
+    pauseEndedSurvivesTheStateFileUntilCleared,
+    pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
+    userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,
     heatProtectBlocksThenRechecksAfterHeatWindow,
     calibrationRunsFullCycle,

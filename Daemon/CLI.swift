@@ -3,7 +3,7 @@ import Foundation
 func printStatus(_ s: Status) {
     let r = s.runtime
     print("battery \(s.percent)% (hardware \(s.hardwarePercent.map { "\($0)%" } ?? "--")), \(s.adapter ? "adapter" : "battery"), \(s.temperature.map { String(format: "%.1f°C", $0) } ?? "--")")
-    print("state \(r.state.rawValue), limit \(s.config.limit)%\(r.discharge ? ", discharge" : "")\(r.topUp ? ", top-up" : "")\(r.calibration.map { ", calibration \($0.rawValue)" } ?? "")")
+    print("state \(r.state.rawValue), limit \(s.config.limit)%\(r.discharge ? ", discharge" : "")\(r.topUp ? ", top-up" : "")\(r.chargingPaused ? ", paused at \(r.holdLevel ?? s.percent)%" : "")\(r.calibration.map { ", calibration \($0.rawValue)" } ?? "")")
     print(String(format: "power: adapter %.1fW, system %.1fW, battery %+.1fW", s.adapterWatts, s.systemWatts, s.batteryChargeWatts))
     let ports = (s.usbCOutputPorts ?? []).filter { $0.watts > 0.1 }
     if !ports.isEmpty {
