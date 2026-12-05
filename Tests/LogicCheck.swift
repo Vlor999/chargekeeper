@@ -1573,6 +1573,30 @@ func pauseDuringCalibrationOrTopUpChangesNothing() {
     assert(pauseAllowed(Runtime(), adapter: true) && !pauseAllowed(Runtime(), adapter: false))
 }
 
+func topUpOrCalibrationClearsTheReturnToLimit() {
+    var c = Config(); c.limit = 80
+    for start in [{ (r: inout Runtime) in r.topUp = true }, { (r: inout Runtime) in r.calibration = .chargeFull }] {
+        var r = Runtime()
+        pauseCharging(&r, adapter: true)
+        _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+        assert(tick(c, &r, 83) == .holdWithoutDischarge(at: 80))
+        start(&r)
+        _ = tick(c, &r, 83)
+        assert(!r.returnsToLimitAfterPause)
+    }
+}
+
+func pauseEndedSurvivesTheStateFileUntilCleared() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    assert(wireKeys(r).contains("pauseEnded") && !wireKeys(r).contains("paused"))
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).returnsToLimitAfterPause)
+    _ = tick(c, &r, 80)
+    assert(!wireKeys(r).contains("pauseEnded"))
+}
+
 func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
@@ -1614,6 +1638,8 @@ let checks: [() -> Void] = [
     limitChangeEndsTheReturnToLimitAfterAPause,
     pauseSurvivesUpdateRestartOnly,
     pauseDuringCalibrationOrTopUpChangesNothing,
+    topUpOrCalibrationClearsTheReturnToLimit,
+    pauseEndedSurvivesTheStateFileUntilCleared,
     pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
     userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,
