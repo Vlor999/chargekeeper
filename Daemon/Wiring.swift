@@ -91,7 +91,7 @@ func watchPowerSources() {
 func tickAtKeepAwakeEnd() {
     keepAwakeEndTimer?.invalidate()
     keepAwakeEndTimer = nil
-    guard let until = daemon.s.runtime.keepAwakeUntil, until != .distantFuture else { return }
+    guard let until = daemon.s.runtime.keepAwakeUntil, until != .distantFuture, until > Date() else { return }
     let t = Timer(fire: until, interval: 0, repeats: false) { _ in tickAndPostChange(); tickAtKeepAwakeEnd() }
     RunLoop.main.add(t, forMode: .default)
     keepAwakeEndTimer = t
