@@ -237,6 +237,12 @@ final class Backend {
             case .nativeLimit where level >= nativeChargeLimitPercentRange.lowerBound: setDischarge(false); limitIsEnforced = setMCL(level)
             case .nativeLimit: limitIsEnforced = holdBelowNativeLimitByDischargePulses(level: level, percent: percent)
             }
+        case .holdWithoutDischarge(let level):
+            setDischarge(false)
+            switch limitStrategy {
+            case .smcInhibit: limitIsEnforced = setInhibit(true)
+            case .nativeLimit: limitIsEnforced = setMCL(clamp(level, to: nativeChargeLimitPercentRange))
+            }
         }
     }
 
