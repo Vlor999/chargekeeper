@@ -324,6 +324,19 @@ func statusFetchDelay(lastFetch: Date, now: Date) -> TimeInterval {
     min(minSecondsBetweenStatusFetches, max(0, minSecondsBetweenStatusFetches - now.timeIntervalSince(lastFetch)))
 }
 
+struct BannerQueue<Kind: Hashable> {
+    private var waiting: Set<Kind> = []
+
+    var keepsPendingFetchOnWindowClose: Bool { !waiting.isEmpty }
+
+    mutating func add(_ kind: Kind) { waiting.insert(kind) }
+
+    mutating func takeAll() -> Set<Kind> {
+        defer { waiting = [] }
+        return waiting
+    }
+}
+
 enum StatusFetch { case withPowerHistory, plain }
 
 func statusFetch(windowOpen: Bool, bannerWaiting: Bool) -> StatusFetch? {

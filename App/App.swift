@@ -36,7 +36,7 @@ final class AppModel: ObservableObject {
     private var statusChangedToken: Int32?
     private var lastFetch = Date.distantPast
     private var pendingFetch: DispatchWorkItem?
-    private var waitingBanners: Set<NoticeKind> = []
+    private var waitingBanners = BannerQueue<NoticeKind>()
     private var calibrationToken: Int32 = 0, heatToken: Int32 = 0, limitToken: Int32 = 0, adapterToken: Int32 = 0
     var openWindowCount = 0 {
         didSet {
@@ -73,7 +73,7 @@ final class AppModel: ObservableObject {
 
     private func bannerNotified(_ kind: NoticeKind) {
         guard kind == .calibration || kind.enabled else { return }
-        waitingBanners.insert(kind)
+        waitingBanners.add(kind)
         fetchStatusAtMostEverySecond()
     }
 
@@ -87,7 +87,7 @@ final class AppModel: ObservableObject {
     private func stopFollowingService() {
         statusChangedToken.map { _ = notify_cancel($0) }
         statusChangedToken = nil
-        guard waitingBanners.isEmpty else { return }
+        guard !waitingBanners.keepsPendingFetchOnWindowClose else { return }
         pendingFetch?.cancel()
         pendingFetch = nil
     }
@@ -105,8 +105,7 @@ final class AppModel: ObservableObject {
     }
 
     private func fetchStatus() {
-        let banners = waitingBanners
-        waitingBanners = []
+        let banners = waitingBanners.takeAll()
         switch statusFetch(windowOpen: openWindowCount > 0, bannerWaiting: !banners.isEmpty) {
         case .withPowerHistory: refresh()
         case .plain:

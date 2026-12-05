@@ -898,6 +898,24 @@ func statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack() {
     assert(statusFetchDelay(lastFetch: now.addingTimeInterval(3600), now: now) == minSecondsBetweenStatusFetches)
 }
 
+func bannerQueueShowsEachWaitingKindOnceThenEmpties() {
+    var queue = BannerQueue<String>()
+    queue.add("heat")
+    queue.add("limit")
+    queue.add("heat")
+    assert(queue.takeAll() == ["heat", "limit"])
+    assert(queue.takeAll().isEmpty)
+}
+
+func windowCloseKeepsThePendingFetchOnlyWhileBannersWait() {
+    var queue = BannerQueue<String>()
+    assert(!queue.keepsPendingFetchOnWindowClose)
+    queue.add("adapter")
+    assert(queue.keepsPendingFetchOnWindowClose)
+    _ = queue.takeAll()
+    assert(!queue.keepsPendingFetchOnWindowClose)
+}
+
 func statusFetchFollowsOpenWindowsElseOnlyWaitingBanners() {
     assert(statusFetch(windowOpen: true, bannerWaiting: false) == .withPowerHistory)
     assert(statusFetch(windowOpen: true, bannerWaiting: true) == .withPowerHistory)
@@ -1441,6 +1459,8 @@ let checks: [() -> Void] = [
     statusFetchRunsNowAfterTheGapElseWaitsForTheRest,
     statusFetchFollowsOpenWindowsElseOnlyWaitingBanners,
     statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack,
+    bannerQueueShowsEachWaitingKindOnceThenEmpties,
+    windowCloseKeepsThePendingFetchOnlyWhileBannersWait,
     healthHistoryRidesOnlyInItsReply,
     olderHealthPayloadsDecode,
     healthRangeStartsThreeMonthsOrOneYearBack,
