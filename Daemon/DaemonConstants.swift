@@ -4,7 +4,6 @@ let stateDir = "/Library/Application Support/Jauge"
 let statePath = stateDir + "/state.json"
 let serviceTimeCheckInterval: TimeInterval = 30
 let appleLimitReadInterval: TimeInterval = 10 * 60
-let nativeChargeLimitPercentRange = 80...100
 
 let socketMode: mode_t = 0o660
 let adminGroupName = "admin"

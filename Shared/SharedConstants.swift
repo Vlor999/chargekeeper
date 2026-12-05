@@ -50,6 +50,7 @@ let chargeTaperEndCurrentFraction = 0.095
 let minTimeEstimate: TimeInterval = 60
 let maxTimeEstimate: TimeInterval = 24 * 60 * 60
 let nativeChargeLimitStepPercent = 5
+let nativeChargeLimitPercentRange = 80...100
 let systemSettingsChargeLimitPercentRange = 50...99
 let healthMaxClockAhead: TimeInterval = secondsPerDay
 let healthSpanDaysBeforeMonths = 60

@@ -114,7 +114,7 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     if pct >= c.limit {
         r.isRefillingToLimit = false
         r.state = .pause
-        return r.returnsToLimitAfterPause ? .holdWithoutDischarge(at: c.limit) : hold(pct, &r)
+        return r.returnsToLimitAfterPause && c.limit >= nativeChargeLimitPercentRange.lowerBound ? .holdWithoutDischarge(at: c.limit) : hold(pct, &r)
     }
 
     updateHeatBlock(c, &r, i)

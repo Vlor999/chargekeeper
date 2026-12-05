@@ -1506,14 +1506,15 @@ func replugAfterAPauseHoldsTheSavedLimit() {
     assert(tick(c, &r, 80) == .hold(at: 80) && !r.returnsToLimitAfterPause)
 }
 
-func replugAfterAPauseBelowTheNativeRangeWaitsWithoutDischarge() {
+func replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel() {
     var c = Config(); c.limit = 70
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     assert(tick(c, &r, 75) == .hold(at: 75))
     assert(tick(c, &r, 75, ac: false) == .charge(to: 70))
-    assert(tick(c, &r, 74) == .holdWithoutDischarge(at: 70) && tick(c, &r, 71) == .holdWithoutDischarge(at: 70))
-    assert(tick(c, &r, 70) == .hold(at: 70) && !r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 74) == .hold(at: 74) && tick(c, &r, 75) == .hold(at: 74) && tick(c, &r, 73) == .hold(at: 74) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 69, ac: false) == .charge(to: 70) && !r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 69) == .charge(to: 70))
 }
 
 func replugAboveTheLimitWithoutAPauseStillHoldsThatLevel() {
@@ -1635,7 +1636,7 @@ let checks: [() -> Void] = [
     pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel,
     replugAfterAPauseHoldsTheSavedLimit,
     replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
-    replugAfterAPauseBelowTheNativeRangeWaitsWithoutDischarge,
+    replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel,
     limitChangeEndsThePauseAndAppliesTheNewLimit,
     limitChangeEndsTheReturnToLimitAfterAPause,
     pauseSurvivesUpdateRestartOnly,
