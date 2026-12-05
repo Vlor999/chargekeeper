@@ -1051,8 +1051,10 @@ func keepAwakeStopsOnBatteryBelowThreshold() {
     assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .untilTurnedOff)
 }
 
-func lowBatteryStatus(percent: Int = 13, adapter: Bool = false, keepAwake: KeepAwake = .off, history: [HistoryEvent] = [.keepAwakeLowBattery]) -> Status {
+func lowBatteryStatus(percent: Int = 13, adapter: Bool = false, keepAwake: KeepAwake = .off, history: [HistoryEvent] = [.keepAwakeLowBattery],
+                      minBattery: Int = keepAwakeMinBatteryPercentDefault) -> Status {
     var s = healthStatus()
+    s.config.keepAwakeMinBattery = minBattery
     (s.percent, s.adapter, s.runtime.keepAwake) = (percent, adapter, keepAwake)
     s.history = history.map { HistoryEntry(event: $0) }
     return s
@@ -1061,6 +1063,7 @@ func lowBatteryStatus(percent: Int = 13, adapter: Bool = false, keepAwake: KeepA
 func keepAwakeOffBelowBatteryNamesTheThresholdWhileTheReasonHolds() {
     assert(lowBatteryStatus().keepAwakeOffBelowBattery == 20)
     assert(lowBatteryStatus(percent: 19, history: [.limitChanged, .keepAwakeLowBattery, .keepAwakeTimeUp]).keepAwakeOffBelowBattery == 20)
+    assert(lowBatteryStatus(percent: 25, minBattery: 30).keepAwakeOffBelowBattery == 30)
 }
 
 func keepAwakeOffBelowBatteryEndsWithTheReason() {
