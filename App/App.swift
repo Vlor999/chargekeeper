@@ -74,6 +74,7 @@ final class AppModel: ObservableObject {
 
     private func bannerNotified(_ kind: NoticeKind) {
         guard kind == .calibration || kind.enabled else { return }
+        guard kind != .keepAwake || openWindowCount == 0 else { return }
         waitingBanners.add(kind)
         fetchStatusAtMostEverySecond()
     }
