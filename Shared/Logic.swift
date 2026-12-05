@@ -48,6 +48,14 @@ func endPause(_ r: inout Runtime) {
     r.holdLevel = nil
 }
 
+func pauseEnds(on cmd: Command, limit: Int) -> Bool {
+    switch cmd {
+    case .setLimit, .dischargeTo: true
+    case .setConfig(let c): c.limit != limit
+    default: false
+    }
+}
+
 private func hold(_ level: Int, _ r: inout Runtime) -> Action {
     if r.holdLevel == nil { r.holdLevel = level }
     return .hold(at: r.holdLevel!)

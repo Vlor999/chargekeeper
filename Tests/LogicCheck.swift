@@ -1514,6 +1514,23 @@ func replugAboveTheLimitWithoutAPauseStillHoldsThatLevel() {
     assert(tick(c, &r, 95) == .hold(at: 95))
 }
 
+func limitChangeEndsThePauseAndAppliesTheNewLimit() {
+    var c = Config(); c.limit = 80
+    var changed = c; changed.limit = 75
+    assert(pauseEnds(on: .setLimit(80), limit: 80) && pauseEnds(on: .dischargeTo(70), limit: 80) && pauseEnds(on: .setConfig(changed), limit: 80))
+    assert(!pauseEnds(on: .setConfig(c), limit: 80) && !pauseEnds(on: .topUp(true), limit: 80) && !pauseEnds(on: .pause, limit: 80))
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83))
+    endPause(&r)
+    assert(tick(changed, &r, 83) == .hold(at: 75) && !r.chargingPaused)
+    r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+    endPause(&r); c.limit = 90
+    assert(tick(c, &r, 60) == .charge(to: 90))
+}
+
 func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
@@ -1550,6 +1567,7 @@ let checks: [() -> Void] = [
     pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel,
     replugAfterAPauseHoldsTheSavedLimit,
     replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
+    limitChangeEndsThePauseAndAppliesTheNewLimit,
     pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
     userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,
