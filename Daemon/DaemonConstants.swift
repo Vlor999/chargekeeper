@@ -21,9 +21,13 @@ let usbBillboardDeviceClass = 0x11
 let usbPowerSinkAllocationKey = "UsbPowerSinkAllocation"
 let usbDeviceNameMaxLength = 64
 
+let rootDomainServiceClass = "IOPMrootDomain"
+let systemCapabilitiesKey = "System Capabilities"
+
 enum SystemPowerMessage: UInt32 {
     case canSystemSleep = 0xe000_0270
     case systemWillSleep = 0xe000_0280
+    case systemWillNotSleep = 0xe000_0290
     case systemHasPoweredOn = 0xe000_0300
 }
 

@@ -25,3 +25,11 @@ func sleepDisabledWanted(_ c: Config, _ a: Action, state: ChargeState, adapter: 
     let keepAwakeWithLidClosed = keepAwake && c.keepAwakeWithLidClosed
     return dischargingOnAdapter || chargingToLimitAwake || keepAwakeWithLidClosed
 }
+
+enum TickGate: Equatable { case run, holdWithDischargeOff, holdReleasingSleepHolds }
+
+func tickGate(systemCapabilities: Int?, willSleepPending: Bool) -> TickGate {
+    guard let systemCapabilities else { return .holdReleasingSleepHolds }
+    let fullWake = systemCapabilities & systemCapabilityGraphics != 0
+    return fullWake && !willSleepPending ? .run : .holdWithDischargeOff
+}

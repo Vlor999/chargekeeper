@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 import IOKit.ps
 import IOKit.pwr_mgt
 import notify
@@ -8,6 +9,13 @@ var rootPort: io_connect_t = 0
 var keep: [AnyObject] = []
 var keepAwakeEndTimer: Timer?
 var postedStatus: Status?
+var rootDomain: io_service_t = 0
+
+func systemCapabilities() -> Int? {
+    if rootDomain == 0 { rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(rootDomainServiceClass)) }
+    guard rootDomain != 0 else { return nil }
+    return IORegistryEntryCreateCFProperty(rootDomain, systemCapabilitiesKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int
+}
 
 func postStatusChangedIfDifferent(_ status: Status) {
     guard statusChanged(from: postedStatus, to: status) else { return }
@@ -73,7 +81,8 @@ func watchSleep() {
         switch SystemPowerMessage(rawValue: msg) {
         case .canSystemSleep: IOAllowPowerChange(rootPort, Int(bitPattern: arg))
         case .systemWillSleep: daemon.pauseChargingBeforeSleep(); IOAllowPowerChange(rootPort, Int(bitPattern: arg))
-        case .systemHasPoweredOn: tickAndPostChange()
+        case .systemWillNotSleep: daemon.resumeAfterSleep()
+        case .systemHasPoweredOn: daemon.resumeAfterSleep(); tickAndPostChange()
         case nil: break
         }
     }, &notifier)
@@ -90,7 +99,7 @@ func watchPowerSources() {
 func tickAtKeepAwakeEnd() {
     keepAwakeEndTimer?.invalidate()
     keepAwakeEndTimer = nil
-    guard let until = daemon.s.runtime.keepAwakeUntil, until != .distantFuture else { return }
+    guard let until = daemon.s.runtime.keepAwakeUntil, until != .distantFuture, until > Date() else { return }
     let t = Timer(fire: until, interval: 0, repeats: false) { _ in tickAndPostChange(); tickAtKeepAwakeEnd() }
     RunLoop.main.add(t, forMode: .default)
     keepAwakeEndTimer = t

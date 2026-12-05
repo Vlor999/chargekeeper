@@ -1410,6 +1410,16 @@ func directDeviceNamesItsPortOverDevicesBehindAHub() {
     assert(usbDeviceNamesByMacPort(direct.reversed()) == [2: "Drive"])
 }
 
+func ticksRunOnlyInFullWakeAndHoldsFailSafe() {
+    let fullWake = 15, darkWake = 9
+    assert(tickGate(systemCapabilities: fullWake, willSleepPending: false) == .run)
+    assert(tickGate(systemCapabilities: fullWake, willSleepPending: true) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: darkWake, willSleepPending: false) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: darkWake, willSleepPending: true) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: nil, willSleepPending: false) == .holdReleasingSleepHolds)
+    assert(tickGate(systemCapabilities: nil, willSleepPending: true) == .holdReleasingSleepHolds)
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
@@ -1588,6 +1598,7 @@ let checks: [() -> Void] = [
     billboardBehindAHubNeverNamesThePort,
     phoneDrawingPowerNamesADockOverItsZeroMilliampDevices,
     directDeviceNamesItsPortOverDevicesBehindAHub,
+    ticksRunOnlyInFullWakeAndHoldsFailSafe,
 ]
 for check in checks { check() }
 print("logic ok")

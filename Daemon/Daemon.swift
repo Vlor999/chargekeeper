@@ -33,6 +33,8 @@ final class Daemon {
     var lastSaved: Data?
     var resetOnRestart = ResetOnRestart()
     var systemSettingsChargeLimit: Int?
+    var willSleepPending = false
+    var gate = TickGate.run
 
     init() {
         let stateFileExistedAtStart = FileManager.default.fileExists(atPath: statePath)
@@ -88,6 +90,7 @@ final class Daemon {
     }
 
     func tick() {
+        guard ticksAllowed() else { return }
         guard let rd = readBattery(dischargeForced: hw.dischargeForced) else { return }
         reading = rd
         let now = Date()
@@ -130,6 +133,27 @@ final class Daemon {
         let noSleep = sleepDisabledWanted(s.config, a, state: s.runtime.state, adapter: rd.adapter, keepAwake: heldUntil != nil)
         if noSleep != sleepDisabled, setSystemSleepDisabled(noSleep) { sleepDisabled = noSleep; log("sleep \(noSleep ? "disabled" : "enabled")") }
         save()
+    }
+
+    private func ticksAllowed() -> Bool {
+        let capabilities = systemCapabilities()
+        let next = tickGate(systemCapabilities: capabilities, willSleepPending: willSleepPending)
+        if next != gate { logGateChange(to: next, capabilities: capabilities) }
+        gate = next
+        switch next {
+        case .run: return true
+        case .holdWithDischargeOff: hw.setDischarge(false)
+        case .holdReleasingSleepHolds: hw.setDischarge(false); releaseSleepHolds()
+        }
+        return false
+    }
+
+    private func logGateChange(to next: TickGate, capabilities: Int?) {
+        switch next {
+        case .run: log("sleep: ticks resumed")
+        case .holdWithDischargeOff: log("sleep: ticks held until full wake (will sleep \(willSleepPending), system capabilities \(capabilities.map(String.init) ?? "-"))")
+        case .holdReleasingSleepHolds: log("system capabilities unreadable: ticks held, discharge off, sleep holds released", .error)
+        }
     }
 
     private func heldKeepAwakeUntil(_ until: Date?) -> Date? {
@@ -239,7 +263,10 @@ final class Daemon {
     }
 
     func pauseChargingBeforeSleep() {
+        willSleepPending = true
+        gate = .holdWithDischargeOff
         hw.setDischarge(false)
+        log("sleep: discharge off, ticks held until full wake")
         guard s.config.stopChargingDuringSleep, reading.adapter, s.runtime.state == .charging else { return }
         switch hw.limitStrategy {
         case .smcInhibit: hw.setInhibit(true)
@@ -248,9 +275,11 @@ final class Daemon {
         log("sleep: charging paused at \(reading.percent)%")
     }
 
+    func resumeAfterSleep() { willSleepPending = false }
+
     private func releaseSleepHolds() {
         awake.setHeld(false)
-        if sleepDisabled { _ = setSystemSleepDisabled(false) }
+        if sleepDisabled, setSystemSleepDisabled(false) { sleepDisabled = false }
     }
 
     func exitForUpdate() {
