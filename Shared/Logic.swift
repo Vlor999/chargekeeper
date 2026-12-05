@@ -73,7 +73,7 @@ func resumeFromPause(_ r: inout Runtime) {
 func pauseEnds(on cmd: Command, limit: Int) -> Bool {
     switch cmd {
     case .setLimit(let n): n != limit
-    case .dischargeTo: true
+    case .dischargeTo, .topUp(true), .calibrate(true): true
     case .setConfig(let c): c.limit != limit
     default: false
     }

@@ -1529,6 +1529,8 @@ func limitChangeEndsThePauseAndAppliesTheNewLimit() {
     var changed = c; changed.limit = 75
     assert(pauseEnds(on: .setLimit(75), limit: 80) && pauseEnds(on: .dischargeTo(70), limit: 80) && pauseEnds(on: .setConfig(changed), limit: 80))
     assert(!pauseEnds(on: .setLimit(80), limit: 80) && !pauseEnds(on: .setConfig(c), limit: 80) && !pauseEnds(on: .pause, limit: 80))
+    assert(pauseEnds(on: .topUp(true), limit: 80) && pauseEnds(on: .calibrate(true), limit: 80))
+    assert(!pauseEnds(on: .topUp(false), limit: 80) && !pauseEnds(on: .calibrate(false), limit: 80))
     var unpaused = Runtime()
     _ = tick(c, &unpaused, 83)
     var r = Runtime()
