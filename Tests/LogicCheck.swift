@@ -1410,12 +1410,13 @@ func directDeviceNamesItsPortOverDevicesBehindAHub() {
     assert(usbDeviceNamesByMacPort(direct.reversed()) == [2: "Drive"])
 }
 
-func hardwareWritesOnlyInFullWakeWithNoSleepPending() {
+func ticksRunOnlyInFullWakeAndHoldsFailSafe() {
     let fullWake = 15, darkWake = 9
-    assert(hardwareWritesAllowed(systemCapabilities: fullWake, willSleepPending: false))
-    assert(!hardwareWritesAllowed(systemCapabilities: fullWake, willSleepPending: true))
-    assert(!hardwareWritesAllowed(systemCapabilities: darkWake, willSleepPending: false))
-    assert(!hardwareWritesAllowed(systemCapabilities: nil, willSleepPending: false))
+    assert(tickGate(systemCapabilities: fullWake, willSleepPending: false) == .run)
+    assert(tickGate(systemCapabilities: fullWake, willSleepPending: true) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: darkWake, willSleepPending: false) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: nil, willSleepPending: false) == .holdReleasingSleepHolds)
+    assert(tickGate(systemCapabilities: nil, willSleepPending: true) == .holdReleasingSleepHolds)
 }
 
 let checks: [() -> Void] = [
@@ -1596,7 +1597,7 @@ let checks: [() -> Void] = [
     billboardBehindAHubNeverNamesThePort,
     phoneDrawingPowerNamesADockOverItsZeroMilliampDevices,
     directDeviceNamesItsPortOverDevicesBehindAHub,
-    hardwareWritesOnlyInFullWakeWithNoSleepPending,
+    ticksRunOnlyInFullWakeAndHoldsFailSafe,
 ]
 for check in checks { check() }
 print("logic ok")

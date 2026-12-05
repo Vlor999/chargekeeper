@@ -34,7 +34,7 @@ final class Daemon {
     var resetOnRestart = ResetOnRestart()
     var systemSettingsChargeLimit: Int?
     var willSleepPending = false
-    var ticksHeld = false
+    var gate = TickGate.run
 
     init() {
         let stateFileExistedAtStart = FileManager.default.fileExists(atPath: statePath)
@@ -137,12 +137,23 @@ final class Daemon {
 
     private func ticksAllowed() -> Bool {
         let capabilities = systemCapabilities()
-        let held = !hardwareWritesAllowed(systemCapabilities: capabilities, willSleepPending: willSleepPending)
-        if held != ticksHeld {
-            ticksHeld = held
-            log(held ? "sleep: ticks held until full wake (will sleep \(willSleepPending), system capabilities \(capabilities.map(String.init) ?? "unreadable"))" : "sleep: ticks resumed")
+        let next = tickGate(systemCapabilities: capabilities, willSleepPending: willSleepPending)
+        if next != gate { logGateChange(to: next, capabilities: capabilities) }
+        gate = next
+        switch next {
+        case .run: return true
+        case .holdWithDischargeOff: hw.setDischarge(false)
+        case .holdReleasingSleepHolds: hw.setDischarge(false); releaseSleepHolds()
         }
-        return !held
+        return false
+    }
+
+    private func logGateChange(to next: TickGate, capabilities: Int?) {
+        switch next {
+        case .run: log("sleep: ticks resumed")
+        case .holdWithDischargeOff: log("sleep: ticks held until full wake (will sleep \(willSleepPending), system capabilities \(capabilities.map(String.init) ?? "-"))")
+        case .holdReleasingSleepHolds: log("system capabilities unreadable: ticks held, discharge off, sleep holds released", .error)
+        }
     }
 
     private func heldKeepAwakeUntil(_ until: Date?) -> Date? {
@@ -267,7 +278,7 @@ final class Daemon {
 
     private func releaseSleepHolds() {
         awake.setHeld(false)
-        if sleepDisabled { _ = setSystemSleepDisabled(false) }
+        if sleepDisabled, setSystemSleepDisabled(false) { sleepDisabled = false }
     }
 
     func exitForUpdate() {

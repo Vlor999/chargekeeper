@@ -26,7 +26,10 @@ func sleepDisabledWanted(_ c: Config, _ a: Action, state: ChargeState, adapter: 
     return dischargingOnAdapter || chargingToLimitAwake || keepAwakeWithLidClosed
 }
 
-func hardwareWritesAllowed(systemCapabilities: Int?, willSleepPending: Bool) -> Bool {
-    guard !willSleepPending, let systemCapabilities else { return false }
-    return systemCapabilities & systemCapabilityGraphics != 0
+enum TickGate: Equatable { case run, holdWithDischargeOff, holdReleasingSleepHolds }
+
+func tickGate(systemCapabilities: Int?, willSleepPending: Bool) -> TickGate {
+    guard let systemCapabilities else { return .holdReleasingSleepHolds }
+    let fullWake = systemCapabilities & systemCapabilityGraphics != 0
+    return fullWake && !willSleepPending ? .run : .holdWithDischargeOff
 }
