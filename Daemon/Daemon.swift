@@ -53,6 +53,7 @@ final class Daemon {
     private func recoverFromPreviousRun() {
         _ = setSystemSleepDisabled(false)
         s.runtime.keepAwake = keepAwakeAtStart(s.runtime.keepAwake, updateRestart: s.updateRestart)
+        s.runtime = pauseAtStart(s.runtime, updateRestart: s.updateRestart)
         consumeUpdateRestartMarker()
     }
 
@@ -302,6 +303,7 @@ final class Daemon {
         hw.shutdown(keepLimit: s.config.keepLimitWhenStopped, limit: s.config.limit)
         releaseSleepHolds()
         s.runtime.keepAwake = .off
+        clearPause(&s.runtime)
         s.runtime.state = .exit
         save()
         unlink(socketPath)

@@ -1531,6 +1531,15 @@ func limitChangeEndsThePauseAndAppliesTheNewLimit() {
     assert(tick(c, &r, 60) == .charge(to: 90))
 }
 
+func pauseSurvivesUpdateRestartOnly() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(pauseAtStart(r, updateRestart: true).chargingPaused && !pauseAtStart(r, updateRestart: false).chargingPaused)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    assert(pauseAtStart(r, updateRestart: true).returnsToLimitAfterPause && !pauseAtStart(r, updateRestart: false).returnsToLimitAfterPause)
+}
+
 func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
@@ -1568,6 +1577,7 @@ let checks: [() -> Void] = [
     replugAfterAPauseHoldsTheSavedLimit,
     replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
     limitChangeEndsThePauseAndAppliesTheNewLimit,
+    pauseSurvivesUpdateRestartOnly,
     pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
     userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,
