@@ -3,7 +3,6 @@ import Foundation
 enum Action: Equatable {
     case charge(to: Int)
     case hold(at: Int)
-    case holdWithoutDischarge(at: Int)
     case discharge
 }
 
@@ -114,7 +113,7 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     if pct >= c.limit {
         r.isRefillingToLimit = false
         r.state = .pause
-        return r.returnsToLimitAfterPause && c.limit >= nativeChargeLimitPercentRange.lowerBound ? .holdWithoutDischarge(at: c.limit) : hold(pct, &r)
+        return hold(r.returnsToLimitAfterPause && c.limit >= nativeChargeLimitPercentRange.lowerBound ? c.limit : pct, &r)
     }
 
     updateHeatBlock(c, &r, i)

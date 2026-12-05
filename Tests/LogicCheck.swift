@@ -1502,7 +1502,7 @@ func replugAfterAPauseHoldsTheSavedLimit() {
     pauseCharging(&r, adapter: true)
     assert(tick(c, &r, 83) == .hold(at: 83))
     assert(tick(c, &r, 83, ac: false) == .charge(to: 80))
-    assert(tick(c, &r, 83) == .holdWithoutDischarge(at: 80) && tick(c, &r, 81) == .holdWithoutDischarge(at: 80) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 83) == .hold(at: 80) && tick(c, &r, 81) == .hold(at: 80) && r.returnsToLimitAfterPause)
     assert(tick(c, &r, 80) == .hold(at: 80) && !r.returnsToLimitAfterPause)
 }
 
@@ -1546,12 +1546,23 @@ func limitChangeEndsThePauseAndAppliesTheNewLimit() {
     assert(tick(c, &r, 60) == .charge(to: 90))
 }
 
+func macOSChargePastTheLimitIsDetectedAfterAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    let a = tick(c, &r, 95)
+    var since: Date?
+    assert(r.returnsToLimitAfterPause && pastLimitEpisode(PastLimitReading(action: a, state: r.state, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                                            limit: c.limit, percent: 95, amperageMilliamps: 900, watts: 0), since: &since, now: at(0)) == 80)
+}
+
 func limitChangeEndsTheReturnToLimitAfterAPause() {
     var c = Config(); c.limit = 80
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
-    assert(tick(c, &r, 83) == .holdWithoutDischarge(at: 80))
+    assert(tick(c, &r, 83) == .hold(at: 80))
     resumeFromPause(&r); c.limit = 82
     assert(!r.returnsToLimitAfterPause && r.holdLevel == nil && tick(c, &r, 83) == .hold(at: 83))
 }
@@ -1582,7 +1593,7 @@ func topUpOrCalibrationClearsTheReturnToLimit() {
         var r = Runtime()
         pauseCharging(&r, adapter: true)
         _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
-        assert(tick(c, &r, 83) == .holdWithoutDischarge(at: 80))
+        assert(tick(c, &r, 83) == .hold(at: 80))
         start(&r)
         _ = tick(c, &r, 83)
         assert(!r.returnsToLimitAfterPause)
@@ -1639,6 +1650,7 @@ let checks: [() -> Void] = [
     replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel,
     limitChangeEndsThePauseAndAppliesTheNewLimit,
     limitChangeEndsTheReturnToLimitAfterAPause,
+    macOSChargePastTheLimitIsDetectedAfterAPause,
     pauseSurvivesUpdateRestartOnly,
     pauseDuringCalibrationOrTopUpChangesNothing,
     topUpOrCalibrationClearsTheReturnToLimit,
