@@ -1480,6 +1480,22 @@ func manualDischargeOverridesAPause() {
     assert(tick(c, &r, 85) == .discharge && tick(c, &r, 80) == .hold(at: 80) && r.chargingPaused)
 }
 
+func pauseDuringManualDischargeStopsTheDischarge() {
+    var c = Config(); c.limit = 80
+    var r = Runtime(); r.discharge = true
+    assert(tick(c, &r, 90) == .discharge)
+    pauseCharging(&r, adapter: true)
+    assert(!r.discharge && tick(c, &r, 90) == .hold(at: 90) && r.state == .pause)
+}
+
+func pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    assert(tick(c, &r, 80) == .hold(at: 80))
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 84) == .hold(at: 84))
+}
+
 func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
@@ -1512,6 +1528,8 @@ let checks: [() -> Void] = [
     pauseEndsWhenTheAdapterIsPluggedInAgain,
     pauseOnBatteryChangesNothing,
     manualDischargeOverridesAPause,
+    pauseDuringManualDischargeStopsTheDischarge,
+    pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel,
     pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
     userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,
