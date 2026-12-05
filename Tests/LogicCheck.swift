@@ -1360,6 +1360,56 @@ func systemLanguageFollowsThePreferredLanguage() {
     assert(AppLanguage.fr.resolved(preferred: "en-US") == .fr && AppLanguage.en.resolved(preferred: "fr-FR") == .en)
 }
 
+func usbEntry(_ name: String?, port: Int?, behindHub: Bool = true, kind: USBDeviceKind = .other, milliamps: Int = 0) -> USBDeviceInRegistry {
+    USBDeviceInRegistry(device: USBDevice(kind: kind, productName: name, powerSinkMilliamps: milliamps), macUSBCPort: port, behindHub: behindHub)
+}
+
+func deviceOnAMacPortIsNamedAfterThatPort() {
+    assert(usbDeviceNamesByMacPort([usbEntry("iPhone", port: 2, behindHub: false, milliamps: 500)]) == [2: "iPhone"])
+    assert(usbDeviceNamesByMacPort([usbEntry("Keyboard", port: 1, behindHub: false)]) == [1: "Keyboard"])
+}
+
+func hubsAndDevicesOutsideAMacPortNameNoPort() {
+    let hub = usbEntry("USB2.0 Hub", port: 1, behindHub: false, kind: .hub, milliamps: 100)
+    let internalDevice = usbEntry("Keyboard", port: nil, behindHub: false, milliamps: 100)
+    assert(usbDeviceNamesByMacPort([hub, internalDevice]).isEmpty)
+}
+
+func deviceWithTheLargestPowerSinkNamesAPortSharedBehindAHub() {
+    let devices = [usbEntry("Keyboard", port: 2, milliamps: 100), usbEntry("iPhone", port: 2, milliamps: 1500), usbEntry(nil, port: 2, milliamps: 2000)]
+    assert(usbDeviceNamesByMacPort(devices) == [2: "iPhone"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [2: "iPhone"])
+}
+
+func equalPowerSinksNameThePortAfterTheFirstNameInAnyOrder() {
+    let devices = [usbEntry("Mouse", port: 2, milliamps: 100), usbEntry("Keyboard", port: 2, milliamps: 100)]
+    assert(usbDeviceNamesByMacPort(devices) == [2: "Keyboard"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [2: "Keyboard"])
+}
+
+func devicesBehindAHubWithNoPowerSinkNameNoPort() {
+    let dock = [usbEntry("USB 10/100/1G LAN", port: 1), usbEntry("Card Reader", port: 1), usbEntry("Billboard Device", port: 1)]
+    assert(usbDeviceNamesByMacPort(dock).isEmpty)
+}
+
+func billboardBehindAHubNeverNamesThePort() {
+    assert(usbDeviceNamesByMacPort([usbEntry("Billboard Device", port: 1, kind: .billboard, milliamps: 100)]).isEmpty)
+}
+
+func phoneDrawingPowerNamesADockOverItsZeroMilliampDevices() {
+    let dock = [usbEntry("USB 10/100/1G LAN", port: 3), usbEntry("Audio", port: 3), usbEntry("iPhone", port: 3, milliamps: 500)]
+    assert(usbDeviceNamesByMacPort(dock) == [3: "iPhone"])
+}
+
+func directDeviceNamesItsPortOverDevicesBehindAHub() {
+    let devices = [usbEntry("Keyboard", port: 1, behindHub: false), usbEntry("iPhone", port: 1, milliamps: 500)]
+    assert(usbDeviceNamesByMacPort(devices) == [1: "Keyboard"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [1: "Keyboard"])
+    let direct = [usbEntry("Mouse", port: 2, behindHub: false, milliamps: 500), usbEntry("Drive", port: 2, behindHub: false, milliamps: 100)]
+    assert(usbDeviceNamesByMacPort(direct) == [2: "Drive"])
+    assert(usbDeviceNamesByMacPort(direct.reversed()) == [2: "Drive"])
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
@@ -1530,6 +1580,14 @@ let checks: [() -> Void] = [
     savedLanguageReadsBackAsTheSameLanguage,
     unknownOrMissingSavedLanguageReadsAsSystem,
     systemLanguageFollowsThePreferredLanguage,
+    deviceOnAMacPortIsNamedAfterThatPort,
+    hubsAndDevicesOutsideAMacPortNameNoPort,
+    deviceWithTheLargestPowerSinkNamesAPortSharedBehindAHub,
+    equalPowerSinksNameThePortAfterTheFirstNameInAnyOrder,
+    devicesBehindAHubWithNoPowerSinkNameNoPort,
+    billboardBehindAHubNeverNamesThePort,
+    phoneDrawingPowerNamesADockOverItsZeroMilliampDevices,
+    directDeviceNamesItsPortOverDevicesBehindAHub,
 ]
 for check in checks { check() }
 print("logic ok")
