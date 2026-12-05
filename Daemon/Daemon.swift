@@ -264,6 +264,7 @@ final class Daemon {
 
     func pauseChargingBeforeSleep() {
         willSleepPending = true
+        gate = .holdWithDischargeOff
         hw.setDischarge(false)
         log("sleep: discharge off, ticks held until full wake")
         guard s.config.stopChargingDuringSleep, reading.adapter, s.runtime.state == .charging else { return }
