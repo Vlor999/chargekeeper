@@ -5,8 +5,24 @@ func keepAwakeEnd(_ d: KeepAwakeDuration, now: Date) -> KeepAwake {
 }
 
 func keepAwakeUntil(_ keepAwake: KeepAwake, now: Date, adapter: Bool, percent: Int, minBattery: Int) -> KeepAwake {
-    guard !keepAwake.hasEnded(at: now), adapter || percent >= minBattery else { return .off }
+    guard !keepAwake.hasEnded(at: now), batteryAllowsKeepAwake(adapter: adapter, percent: percent, minBattery: minBattery) else { return .off }
     return keepAwake
+}
+
+private func batteryAllowsKeepAwake(adapter: Bool, percent: Int, minBattery: Int) -> Bool { adapter || percent >= minBattery }
+
+extension HistoryEvent {
+    var endsKeepAwake: Bool { [.keepAwakeTimeUp, .keepAwakeLowBattery, .keepAwakeFailed].contains(self) }
+}
+
+extension Status {
+    var keepAwakeOffBelowBattery: Int? {
+        let minBattery = config.keepAwakeMinBattery
+        let lastEnding = history.lazy.compactMap(\.event).first(where: \.endsKeepAwake)
+        guard !runtime.keepAwake.isOn, lastEnding == .keepAwakeLowBattery,
+              !batteryAllowsKeepAwake(adapter: adapter, percent: percent, minBattery: minBattery) else { return nil }
+        return minBattery
+    }
 }
 
 func clampedKeepAwakeMinBattery(_ v: Int) -> Int {

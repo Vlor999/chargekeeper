@@ -1047,6 +1047,30 @@ func keepAwakeStopsOnBatteryBelowThreshold() {
     assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .untilTurnedOff)
 }
 
+func lowBatteryStatus(percent: Int = 13, adapter: Bool = false, keepAwake: KeepAwake = .off, history: [HistoryEvent] = [.keepAwakeLowBattery]) -> Status {
+    var s = healthStatus()
+    (s.percent, s.adapter, s.runtime.keepAwake) = (percent, adapter, keepAwake)
+    s.history = history.map { HistoryEntry(event: $0) }
+    return s
+}
+
+func keepAwakeOffBelowBatteryNamesTheThresholdWhileTheReasonHolds() {
+    assert(lowBatteryStatus().keepAwakeOffBelowBattery == 20)
+    assert(lowBatteryStatus(percent: 19, history: [.limitChanged, .keepAwakeLowBattery, .keepAwakeTimeUp]).keepAwakeOffBelowBattery == 20)
+}
+
+func keepAwakeOffBelowBatteryEndsWithTheReason() {
+    assert(lowBatteryStatus(adapter: true).keepAwakeOffBelowBattery == nil, "adapter plugged in")
+    assert(lowBatteryStatus(percent: 20).keepAwakeOffBelowBattery == nil, "battery back at the threshold")
+    assert(lowBatteryStatus(keepAwake: .untilTurnedOff).keepAwakeOffBelowBattery == nil, "keep awake on")
+}
+
+func keepAwakeOffBelowBatteryOnlyAfterALowBatteryEnding() {
+    assert(lowBatteryStatus(history: []).keepAwakeOffBelowBattery == nil, "never turned off for the battery")
+    assert(lowBatteryStatus(history: [.keepAwakeTimeUp, .keepAwakeLowBattery]).keepAwakeOffBelowBattery == nil, "a later ending had another reason")
+    assert(lowBatteryStatus(history: [.keepAwakeFailed, .keepAwakeLowBattery]).keepAwakeOffBelowBattery == nil)
+}
+
 func lidClosedKeepAwakeAddsSleepDisabledReason() {
     var sc = Config()
     assert(!sleepDisabledWanted(sc, .hold(at: 80), state: .pause, adapter: true, keepAwake: true))
@@ -1776,6 +1800,9 @@ let checks: [() -> Void] = [
     keepAwakeEndIsAbsoluteOrNever,
     keepAwakeExpiresAtItsEnd,
     keepAwakeStopsOnBatteryBelowThreshold,
+    keepAwakeOffBelowBatteryNamesTheThresholdWhileTheReasonHolds,
+    keepAwakeOffBelowBatteryEndsWithTheReason,
+    keepAwakeOffBelowBatteryOnlyAfterALowBatteryEnding,
     lidClosedKeepAwakeAddsSleepDisabledReason,
     keepAwakeHistoryTexts,
     keepAwakeBatteryThresholdIsClamped,
