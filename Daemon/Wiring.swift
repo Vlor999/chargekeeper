@@ -9,9 +9,10 @@ var rootPort: io_connect_t = 0
 var keep: [AnyObject] = []
 var keepAwakeEndTimer: Timer?
 var postedStatus: Status?
-let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(rootDomainServiceClass))
+var rootDomain: io_service_t = 0
 
 func systemCapabilities() -> Int? {
+    if rootDomain == 0 { rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(rootDomainServiceClass)) }
     guard rootDomain != 0 else { return nil }
     return IORegistryEntryCreateCFProperty(rootDomain, systemCapabilitiesKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int
 }
