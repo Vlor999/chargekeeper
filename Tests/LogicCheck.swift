@@ -317,6 +317,10 @@ func menuAndNotificationStringsAreTranslated() {
     assert(tr("%@ min left", "35") == "encore 35 min" && tr("Step %d/%d", 2, 5) == "Étape 2/5")
     assert(tr("Before: %@", "4210 mAh") == "Avant : 4210 mAh" && tr("%@ %% reached", "80") == "80 % atteint")
     assert(tr("%@ %% held until unplugged", "83") == "83 % maintenu jusqu'au débranchement")
+    assert(tr("Keep awake off: battery below %@ %%", "20") == "« Garder éveillé » désactivé : batterie sous 20 %")
+    assert(tr("Keep awake turned off") == "« Garder éveillé » désactivé")
+    assert(tr("On battery at %@ %%, below %@ %%.", "13", "20") == "Sur batterie à 13 %, sous 20 %.")
+    assert(tr("Keep awake turned off on low battery") == "« Garder éveillé » désactivé (batterie faible)")
     assert(localizedHistory(HistoryEntry(event: .chargedPastLimit, percent: 85)) == "macOS a chargé la batterie au-delà de 85\u{00A0}%")
     assert(localizedHistory(HistoryEntry(event: .chargedPastLimit)) == "macOS a chargé la batterie au-delà de la limite")
     assert(tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.")
@@ -976,6 +980,10 @@ func settingsSearchIgnoresAccentsCaseAndRequiresAllWords() {
     assert(ids("niveau veille") == [.sleepFreeze] && ids("login quit").isEmpty && ids("  ").isEmpty)
 }
 
+func notificationsAreFoundByTheKeepAwakeBannerKeywords() {
+    for q in ["keep awake banner", "batterie bannière", "éveillé alerte", "battery alert"] { assert(searchSettings(q).map(\.id).contains(.notifications), q) }
+}
+
 func settingsIndexIdsAreUnique() {
     assert(Set(settingsIndex.map(\.id)).count == settingsIndex.count)
 }
@@ -1045,6 +1053,33 @@ func keepAwakeStopsOnBatteryBelowThreshold() {
     assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: false, percent: 20, minBattery: 20) == .untilTurnedOff)
     assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: false, percent: 19, minBattery: 20) == .off)
     assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .untilTurnedOff)
+}
+
+func lowBatteryStatus(percent: Int = 13, adapter: Bool = false, keepAwake: KeepAwake = .off, history: [HistoryEvent] = [.keepAwakeLowBattery],
+                      minBattery: Int = keepAwakeMinBatteryPercentDefault) -> Status {
+    var s = healthStatus()
+    s.config.keepAwakeMinBattery = minBattery
+    (s.percent, s.adapter, s.runtime.keepAwake) = (percent, adapter, keepAwake)
+    s.history = history.map { HistoryEntry(event: $0) }
+    return s
+}
+
+func keepAwakeOffBelowBatteryNamesTheThresholdWhileTheReasonHolds() {
+    assert(lowBatteryStatus().keepAwakeOffBelowBattery == 20)
+    assert(lowBatteryStatus(percent: 19, history: [.limitChanged, .keepAwakeLowBattery, .keepAwakeTimeUp]).keepAwakeOffBelowBattery == 20)
+    assert(lowBatteryStatus(percent: 25, minBattery: 30).keepAwakeOffBelowBattery == 30)
+}
+
+func keepAwakeOffBelowBatteryEndsWithTheReason() {
+    assert(lowBatteryStatus(adapter: true).keepAwakeOffBelowBattery == nil, "adapter plugged in")
+    assert(lowBatteryStatus(percent: 20).keepAwakeOffBelowBattery == nil, "battery back at the threshold")
+    assert(lowBatteryStatus(keepAwake: .untilTurnedOff).keepAwakeOffBelowBattery == nil, "keep awake on")
+}
+
+func keepAwakeOffBelowBatteryOnlyAfterALowBatteryEnding() {
+    assert(lowBatteryStatus(history: []).keepAwakeOffBelowBattery == nil, "never turned off for the battery")
+    assert(lowBatteryStatus(history: [.keepAwakeTimeUp, .keepAwakeLowBattery]).keepAwakeOffBelowBattery == nil, "a later ending had another reason")
+    assert(lowBatteryStatus(history: [.keepAwakeFailed, .keepAwakeLowBattery]).keepAwakeOffBelowBattery == nil)
 }
 
 func lidClosedKeepAwakeAddsSleepDisabledReason() {
@@ -1222,7 +1257,7 @@ func legacyInstallNamesUnchanged() {
     assert(socketPath == "/var/run/jauge.sock" && logDir == "/Library/Application Support/Jauge/Logs")
     assert(DarwinNotification.allCases.map(\.name) == ["com.vlor999.jauge.calibrationDone", "com.vlor999.jauge.heatProtect",
                                                         "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached",
-                                                        "com.vlor999.jauge.statusChanged"])
+                                                        "com.vlor999.jauge.statusChanged", "com.vlor999.jauge.keepAwakeLowBattery"])
 }
 
 func taskMergeKeepsNewestLastRunPerTask() {
@@ -1763,6 +1798,7 @@ let checks: [() -> Void] = [
     healthSpanPicksDaysMonthsOrYears,
     healthChartStringsAreTranslated,
     settingsSearchIgnoresAccentsCaseAndRequiresAllWords,
+    notificationsAreFoundByTheKeepAwakeBannerKeywords,
     settingsIndexIdsAreUnique,
     everySettingsRowIDHasAnIndexEntry,
     settingsIndexIsTranslated,
@@ -1776,6 +1812,9 @@ let checks: [() -> Void] = [
     keepAwakeEndIsAbsoluteOrNever,
     keepAwakeExpiresAtItsEnd,
     keepAwakeStopsOnBatteryBelowThreshold,
+    keepAwakeOffBelowBatteryNamesTheThresholdWhileTheReasonHolds,
+    keepAwakeOffBelowBatteryEndsWithTheReason,
+    keepAwakeOffBelowBatteryOnlyAfterALowBatteryEnding,
     lidClosedKeepAwakeAddsSleepDisabledReason,
     keepAwakeHistoryTexts,
     keepAwakeBatteryThresholdIsClamped,

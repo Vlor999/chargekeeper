@@ -187,6 +187,7 @@ let french: [String: String] = [
     "Until turned off": "Jusqu'à désactivation",
     "Awake until turned off": "Éveillé jusqu'à désactivation",
     "Awake until %@": "Éveillé jusqu'à %@",
+    "Keep awake off: battery below %@ %%": "« Garder éveillé » désactivé : batterie sous %@ %%",
     "Even with the lid closed": "Même capot fermé",
     "Turn off on battery below": "Désactiver sur batterie sous",
     "Keep awake is turned on from the menu. It prevents idle sleep; the display can still turn off.":
@@ -316,6 +317,9 @@ let french: [String: String] = [
     "Notifications": "Notifications",
     "Heat protection paused charging": "Charge suspendue par la protection thermique",
     "Charge limit reached": "Limite de recharge atteinte",
+    "Keep awake turned off": "« Garder éveillé » désactivé",
+    "On battery at %@ %%, below %@ %%.": "Sur batterie à %@ %%, sous %@ %%.",
+    "Keep awake turned off on low battery": "« Garder éveillé » désactivé (batterie faible)",
     "Calibration needs the adapter": "Calibration en attente de l'adaptateur",
     "Calibration paused": "Calibration en pause",
     "Plug in the adapter to continue calibration.": "Branchez l'adaptateur pour continuer la calibration.",

@@ -37,7 +37,7 @@ final class AppModel: ObservableObject {
     private var lastFetch = Date.distantPast
     private var pendingFetch: DispatchWorkItem?
     private var waitingBanners = BannerQueue<NoticeKind>()
-    private var calibrationToken: Int32 = 0, heatToken: Int32 = 0, limitToken: Int32 = 0, adapterToken: Int32 = 0
+    private var calibrationToken: Int32 = 0, heatToken: Int32 = 0, limitToken: Int32 = 0, adapterToken: Int32 = 0, keepAwakeToken: Int32 = 0
     var openWindowCount = 0 {
         didSet {
             guard openWindowCount > 0 else { return stopFollowingService() }
@@ -69,10 +69,12 @@ final class AppModel: ObservableObject {
         notify_register_dispatch(DarwinNotification.heatProtect.name, &heatToken, .main) { [weak self] _ in self?.bannerNotified(.heat) }
         notify_register_dispatch(DarwinNotification.limitReached.name, &limitToken, .main) { [weak self] _ in self?.bannerNotified(.limit) }
         notify_register_dispatch(DarwinNotification.calibrationNeedsAdapter.name, &adapterToken, .main) { [weak self] _ in self?.bannerNotified(.adapter) }
+        notify_register_dispatch(DarwinNotification.keepAwakeLowBattery.name, &keepAwakeToken, .main) { [weak self] _ in self?.bannerNotified(.keepAwake) }
     }
 
     private func bannerNotified(_ kind: NoticeKind) {
         guard kind == .calibration || kind.enabled else { return }
+        guard kind != .keepAwake || openWindowCount == 0 else { return }
         waitingBanners.add(kind)
         fetchStatusAtMostEverySecond()
     }
@@ -192,6 +194,10 @@ final class AppModel: ObservableObject {
             guard s.calibrationWaitsForAdapter else { return }
             n.title = tr("Calibration paused")
             n.body = tr("Plug in the adapter to continue calibration.")
+        case .keepAwake:
+            guard openWindowCount == 0, let minBattery = s.keepAwakeOffBelowBattery else { return }
+            n.title = tr("Keep awake turned off")
+            n.body = tr("On battery at %@ %%, below %@ %%.", number(Double(s.percent)), number(Double(minBattery)))
         case .calibration: return
         }
         deliverAfterAskingPermission(kind.rawValue, n) { _ in }
@@ -280,7 +286,7 @@ struct MenuCenteredUnderStatusItem: NSViewRepresentable {
 }
 
 enum NoticeKind: String, CaseIterable, Identifiable {
-    case calibration, adapter, heat, limit
+    case calibration, adapter, heat, limit, keepAwake
 
     var id: Self { self }
     var key: String { "notify." + rawValue }
@@ -293,6 +299,7 @@ enum NoticeKind: String, CaseIterable, Identifiable {
         case .adapter: tr("Calibration needs the adapter")
         case .heat: tr("Heat protection paused charging")
         case .limit: tr("Charge limit reached")
+        case .keepAwake: tr("Keep awake turned off on low battery")
         }
     }
 }
@@ -521,6 +528,10 @@ struct MenuView: View {
             }
             Toggle(tr("Even with the lid closed"), isOn: m.config(\.keepAwakeWithLidClosed))
             if let line = s.keepAwakeLine { Text(line).font(.caption).foregroundStyle(.secondary) }
+            if let minBattery = s.keepAwakeOffBelowBattery {
+                Label(tr("Keep awake off: battery below %@ %%", number(Double(minBattery))), systemImage: "battery.25percent")
+                    .font(.caption).foregroundStyle(.orange)
+            }
         }
 
         if flowInMenu { PowerFlow(s: s).frame(height: 110) }
