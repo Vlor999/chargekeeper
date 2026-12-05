@@ -33,6 +33,7 @@ final class Daemon {
     var lastSaved: Data?
     var resetOnRestart = ResetOnRestart()
     var systemSettingsChargeLimit: Int?
+    var willSleepAt: Date?
 
     init() {
         let stateFileExistedAtStart = FileManager.default.fileExists(atPath: statePath)
@@ -88,6 +89,7 @@ final class Daemon {
     }
 
     func tick() {
+        guard !sleepEntryPending(since: willSleepAt, now: Date()) else { return log("sleep: tick skipped, hardware held until wake") }
         guard let rd = readBattery(dischargeForced: hw.dischargeForced) else { return }
         reading = rd
         let now = Date()
@@ -239,13 +241,21 @@ final class Daemon {
     }
 
     func pauseChargingBeforeSleep() {
+        willSleepAt = Date()
         hw.setDischarge(false)
+        log("sleep: discharge off, ticks held until wake")
         guard s.config.stopChargingDuringSleep, reading.adapter, s.runtime.state == .charging else { return }
         switch hw.limitStrategy {
         case .smcInhibit: hw.setInhibit(true)
         case .nativeLimit: hw.setMCL(clamp(reading.percent, to: nativeChargeLimitPercentRange))
         }
         log("sleep: charging paused at \(reading.percent)%")
+    }
+
+    func resumeAfterSleep() {
+        guard willSleepAt != nil else { return }
+        willSleepAt = nil
+        log("sleep: ticks resumed")
     }
 
     private func releaseSleepHolds() {
