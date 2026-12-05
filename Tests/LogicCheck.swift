@@ -1410,6 +1410,15 @@ func directDeviceNamesItsPortOverDevicesBehindAHub() {
     assert(usbDeviceNamesByMacPort(direct.reversed()) == [2: "Drive"])
 }
 
+func hardwareWritesWaitFromWillSleepUntilWakeOrTheSleepEntryGrace() {
+    let willSleep = Date(timeIntervalSince1970: 1_000_000)
+    assert(!sleepEntryPending(since: nil, now: willSleep))
+    assert(sleepEntryPending(since: willSleep, now: willSleep))
+    assert(sleepEntryPending(since: willSleep, now: willSleep.addingTimeInterval(59)))
+    assert(!sleepEntryPending(since: willSleep, now: willSleep.addingTimeInterval(60)))
+    assert(!sleepEntryPending(since: willSleep, now: willSleep.addingTimeInterval(-1)))
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
@@ -1588,6 +1597,7 @@ let checks: [() -> Void] = [
     billboardBehindAHubNeverNamesThePort,
     phoneDrawingPowerNamesADockOverItsZeroMilliampDevices,
     directDeviceNamesItsPortOverDevicesBehindAHub,
+    hardwareWritesWaitFromWillSleepUntilWakeOrTheSleepEntryGrace,
 ]
 for check in checks { check() }
 print("logic ok")

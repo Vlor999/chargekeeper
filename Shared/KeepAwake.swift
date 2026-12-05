@@ -25,3 +25,8 @@ func sleepDisabledWanted(_ c: Config, _ a: Action, state: ChargeState, adapter: 
     let keepAwakeWithLidClosed = keepAwake && c.keepAwakeWithLidClosed
     return dischargingOnAdapter || chargingToLimitAwake || keepAwakeWithLidClosed
 }
+
+func sleepEntryPending(since willSleepAt: Date?, now: Date) -> Bool {
+    guard let willSleepAt else { return false }
+    return (0..<sleepEntryGrace).contains(now.timeIntervalSince(willSleepAt))
+}
