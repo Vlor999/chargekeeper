@@ -1496,12 +1496,30 @@ func pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel() {
     assert(tick(c, &r, 84) == .hold(at: 84))
 }
 
+func replugAfterAPauseHoldsTheSavedLimit() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83))
+    assert(tick(c, &r, 83, ac: false) == .charge(to: 80))
+    assert(tick(c, &r, 83) == .hold(at: 80) && tick(c, &r, 81) == .hold(at: 80) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 80) == .hold(at: 80) && !r.returnsToLimitAfterPause)
+}
+
+func replugAboveTheLimitWithoutAPauseStillHoldsThatLevel() {
+    var c = Config(); c.limit = 80
+    var r = Runtime(); r.topUp = true
+    assert(tick(c, &r, 95) == .charge(to: 100))
+    assert(tick(c, &r, 95, ac: false) == .charge(to: 80))
+    assert(tick(c, &r, 95) == .hold(at: 95))
+}
+
 func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     assert(wireKeys(r).contains("paused"))
     assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).chargingPaused)
-    assert(!wireKeys(Runtime()).contains("paused"))
+    assert(wireKeys(Runtime()).isDisjoint(with: ["paused", "pauseEnded"]))
     let older = #"{"discharge":false,"topUp":false,"heatBlocked":false,"idleRecharge":false,"state":"Pause"}"#
     assert(!(try! JSONDecoder().decode(Runtime.self, from: Data(older.utf8))).chargingPaused)
 }
@@ -1530,6 +1548,8 @@ let checks: [() -> Void] = [
     manualDischargeOverridesAPause,
     pauseDuringManualDischargeStopsTheDischarge,
     pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel,
+    replugAfterAPauseHoldsTheSavedLimit,
+    replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
     pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
     userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,

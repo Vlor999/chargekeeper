@@ -41,6 +41,13 @@ func pauseCharging(_ r: inout Runtime, adapter: Bool) {
     r.holdLevel = nil
 }
 
+func endPause(_ r: inout Runtime) {
+    guard r.chargingPaused else { return }
+    r.chargingPaused = false
+    r.returnsToLimitAfterPause = true
+    r.holdLevel = nil
+}
+
 private func hold(_ level: Int, _ r: inout Runtime) -> Action {
     if r.holdLevel == nil { r.holdLevel = level }
     return .hold(at: r.holdLevel!)
@@ -48,7 +55,8 @@ private func hold(_ level: Int, _ r: inout Runtime) -> Action {
 
 private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let pct = i.percent
-    if !i.adapter { r.topUp = false; r.chargingPaused = false }
+    if !i.adapter { r.topUp = false; endPause(&r) }
+    if pct <= c.limit || r.topUp || r.calibration != nil { r.returnsToLimitAfterPause = false }
     if r.discharge && pct <= c.limit { r.discharge = false }
 
     if let phase = r.calibration, let action = calibrationAction(phase, c, &r, i) { return action }
@@ -75,7 +83,7 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     if pct >= c.limit {
         r.isRefillingToLimit = false
         r.state = .pause
-        return hold(pct, &r)
+        return hold(r.returnsToLimitAfterPause ? c.limit : pct, &r)
     }
 
     updateHeatBlock(c, &r, i)

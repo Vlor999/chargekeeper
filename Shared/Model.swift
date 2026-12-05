@@ -210,13 +210,18 @@ struct Runtime: Codable, Equatable {
         get { paused ?? false }
         set { paused = newValue ? true : nil }
     }
+    private var pauseEnded: Bool?
+    var returnsToLimitAfterPause: Bool {
+        get { pauseEnded ?? false }
+        set { pauseEnded = newValue ? true : nil }
+    }
     var keepAwake: KeepAwake {
         get { KeepAwake(wireUntil: keepAwakeUntil) }
         set { keepAwakeUntil = newValue.wireUntil }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil, paused
+        case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil, paused, pauseEnded
         case isRefillingToLimit = "idleRecharge", calibrationStartSnapshot = "calibrationBefore", macOSPastLimitSince = "pastLimitSince"
     }
 }
