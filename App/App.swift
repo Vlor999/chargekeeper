@@ -400,9 +400,11 @@ extension KeepAwakeDuration {
 
 extension Status {
     var keepAwakeLine: String? {
-        guard let until = runtime.keepAwakeUntil else { return nil }
-        return until == .distantFuture ? tr("Awake until turned off")
-            : tr("Awake until %@", until.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(appLocale)))
+        switch runtime.keepAwake {
+        case .off: nil
+        case .untilTurnedOff: tr("Awake until turned off")
+        case .until(let end): tr("Awake until %@", end.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(appLocale)))
+        }
     }
 }
 
@@ -507,10 +509,10 @@ struct MenuView: View {
         }
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Toggle(tr("Keep awake"), isOn: Binding(get: { r.keepAwakeUntil != nil }, set: { m.run($0 ? .keepAwake(awakeFor) : .stopKeepAwake) }))
+                Toggle(tr("Keep awake"), isOn: Binding(get: { r.keepAwake.isOn }, set: { m.run($0 ? .keepAwake(awakeFor) : .stopKeepAwake) }))
                     .fixedSize()
                 Spacer(minLength: 8)
-                Picker("", selection: Binding(get: { awakeFor }, set: { chooseKeepAwakeDuration($0, restartingFromNowIfOn: r.keepAwakeUntil != nil) })) {
+                Picker("", selection: Binding(get: { awakeFor }, set: { chooseKeepAwakeDuration($0, restartingFromNowIfOn: r.keepAwake.isOn) })) {
                     ForEach(KeepAwakeDuration.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .labelsHidden()
