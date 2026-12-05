@@ -26,7 +26,7 @@ func sleepDisabledWanted(_ c: Config, _ a: Action, state: ChargeState, adapter: 
     return dischargingOnAdapter || chargingToLimitAwake || keepAwakeWithLidClosed
 }
 
-func sleepEntryPending(since willSleepAt: Date?, now: Date) -> Bool {
-    guard let willSleepAt else { return false }
-    return (0..<sleepEntryGrace).contains(now.timeIntervalSince(willSleepAt))
+func hardwareWritesAllowed(systemCapabilities: Int?, willSleepPending: Bool) -> Bool {
+    guard !willSleepPending, let systemCapabilities else { return false }
+    return systemCapabilities & systemCapabilityGraphics != 0
 }

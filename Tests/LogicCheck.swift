@@ -1410,13 +1410,12 @@ func directDeviceNamesItsPortOverDevicesBehindAHub() {
     assert(usbDeviceNamesByMacPort(direct.reversed()) == [2: "Drive"])
 }
 
-func hardwareWritesWaitFromWillSleepUntilWakeOrTheSleepEntryGrace() {
-    let willSleep = Date(timeIntervalSince1970: 1_000_000)
-    assert(!sleepEntryPending(since: nil, now: willSleep))
-    assert(sleepEntryPending(since: willSleep, now: willSleep))
-    assert(sleepEntryPending(since: willSleep, now: willSleep.addingTimeInterval(59)))
-    assert(!sleepEntryPending(since: willSleep, now: willSleep.addingTimeInterval(60)))
-    assert(!sleepEntryPending(since: willSleep, now: willSleep.addingTimeInterval(-1)))
+func hardwareWritesOnlyInFullWakeWithNoSleepPending() {
+    let fullWake = 15, darkWake = 9
+    assert(hardwareWritesAllowed(systemCapabilities: fullWake, willSleepPending: false))
+    assert(!hardwareWritesAllowed(systemCapabilities: fullWake, willSleepPending: true))
+    assert(!hardwareWritesAllowed(systemCapabilities: darkWake, willSleepPending: false))
+    assert(!hardwareWritesAllowed(systemCapabilities: nil, willSleepPending: false))
 }
 
 let checks: [() -> Void] = [
@@ -1597,7 +1596,7 @@ let checks: [() -> Void] = [
     billboardBehindAHubNeverNamesThePort,
     phoneDrawingPowerNamesADockOverItsZeroMilliampDevices,
     directDeviceNamesItsPortOverDevicesBehindAHub,
-    hardwareWritesWaitFromWillSleepUntilWakeOrTheSleepEntryGrace,
+    hardwareWritesOnlyInFullWakeWithNoSleepPending,
 ]
 for check in checks { check() }
 print("logic ok")

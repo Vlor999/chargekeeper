@@ -33,7 +33,8 @@ final class Daemon {
     var lastSaved: Data?
     var resetOnRestart = ResetOnRestart()
     var systemSettingsChargeLimit: Int?
-    var willSleepAt: Date?
+    var willSleepPending = false
+    var ticksHeld = false
 
     init() {
         let stateFileExistedAtStart = FileManager.default.fileExists(atPath: statePath)
@@ -89,7 +90,7 @@ final class Daemon {
     }
 
     func tick() {
-        guard !sleepEntryPending(since: willSleepAt, now: Date()) else { return log("sleep: tick skipped, hardware held until wake") }
+        guard ticksAllowed() else { return }
         guard let rd = readBattery(dischargeForced: hw.dischargeForced) else { return }
         reading = rd
         let now = Date()
@@ -132,6 +133,16 @@ final class Daemon {
         let noSleep = sleepDisabledWanted(s.config, a, state: s.runtime.state, adapter: rd.adapter, keepAwake: heldUntil != nil)
         if noSleep != sleepDisabled, setSystemSleepDisabled(noSleep) { sleepDisabled = noSleep; log("sleep \(noSleep ? "disabled" : "enabled")") }
         save()
+    }
+
+    private func ticksAllowed() -> Bool {
+        let capabilities = systemCapabilities()
+        let held = !hardwareWritesAllowed(systemCapabilities: capabilities, willSleepPending: willSleepPending)
+        if held != ticksHeld {
+            ticksHeld = held
+            log(held ? "sleep: ticks held until full wake (will sleep \(willSleepPending), system capabilities \(capabilities.map(String.init) ?? "unreadable"))" : "sleep: ticks resumed")
+        }
+        return !held
     }
 
     private func heldKeepAwakeUntil(_ until: Date?) -> Date? {
@@ -241,9 +252,9 @@ final class Daemon {
     }
 
     func pauseChargingBeforeSleep() {
-        willSleepAt = Date()
+        willSleepPending = true
         hw.setDischarge(false)
-        log("sleep: discharge off, ticks held until wake")
+        log("sleep: discharge off, ticks held until full wake")
         guard s.config.stopChargingDuringSleep, reading.adapter, s.runtime.state == .charging else { return }
         switch hw.limitStrategy {
         case .smcInhibit: hw.setInhibit(true)
@@ -252,11 +263,7 @@ final class Daemon {
         log("sleep: charging paused at \(reading.percent)%")
     }
 
-    func resumeAfterSleep() {
-        guard willSleepAt != nil else { return }
-        willSleepAt = nil
-        log("sleep: ticks resumed")
-    }
+    func resumeAfterSleep() { willSleepPending = false }
 
     private func releaseSleepHolds() {
         awake.setHeld(false)

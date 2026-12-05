@@ -63,4 +63,4 @@ let maxPlausibleSoCWatts = 1000.0
 let usbDeviceSymbolsByNameFragment = [(fragment: "iphone", symbol: "iphone"), (fragment: "ipad", symbol: "ipad"), (fragment: "airpods", symbol: "airpods")]
 let genericUSBDeviceSymbol = "cable.connector"
 let secondsPerHour: TimeInterval = 3600
-let sleepEntryGrace: TimeInterval = 60
+let systemCapabilityGraphics = 0x02

@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 import IOKit.ps
 import IOKit.pwr_mgt
 import notify
@@ -8,6 +9,12 @@ var rootPort: io_connect_t = 0
 var keep: [AnyObject] = []
 var keepAwakeEndTimer: Timer?
 var postedStatus: Status?
+let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(rootDomainServiceClass))
+
+func systemCapabilities() -> Int? {
+    guard rootDomain != 0 else { return nil }
+    return IORegistryEntryCreateCFProperty(rootDomain, systemCapabilitiesKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int
+}
 
 func postStatusChangedIfDifferent(_ status: Status) {
     guard statusChanged(from: postedStatus, to: status) else { return }
