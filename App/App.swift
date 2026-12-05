@@ -127,6 +127,8 @@ final class AppModel: ObservableObject {
         if unexplained != sleepDisabledWithoutReason { sleepDisabledWithoutReason = unexplained }
     }
 
+    var serviceDidNotAnswer: Bool { error == tr(ClientError.closedWithoutReply.localizedDescription) }
+
     private var powerHistoryIfServiceAnswered: [SoCPowerPoint] { error == nil ? status?.socHistory ?? [] : [] }
 
     func enableService() {
@@ -435,6 +437,8 @@ struct MenuView: View {
                 Text(tr("Allow “ChargeKeeper” in System Settings > General > Login Items > Allow in the Background."))
                     .font(.caption).foregroundStyle(.secondary)
                 Button(tr("Open System Settings")) { SMAppService.openSystemSettingsLoginItems() }
+            case .enabled where m.serviceDidNotAnswer:
+                Text(m.error ?? "").font(.caption).foregroundStyle(.secondary)
             case .enabled:
                 Text(tr("Starting the service…")).font(.caption).foregroundStyle(.secondary)
             default:
