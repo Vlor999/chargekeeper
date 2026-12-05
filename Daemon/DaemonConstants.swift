@@ -17,6 +17,7 @@ let permissionBitsMask: mode_t = 0o7777
 
 let usbHostDeviceServiceClass = "IOUSBHostDevice"
 let usbHubDeviceClass = 9
+let usbPowerSinkAllocationKey = "UsbPowerSinkAllocation"
 let usbDeviceNameMaxLength = 64
 
 enum SystemPowerMessage: UInt32 {
