@@ -1548,6 +1548,12 @@ func limitChangeEndsThePauseAndAppliesTheNewLimit() {
     assert(tick(c, &r, 60) == .charge(to: 90))
 }
 
+func resumeKeepsTheHoldLevelWhenNotPaused() {
+    var r = Runtime(); r.holdLevel = 83
+    resumeFromPause(&r)
+    assert(r.holdLevel == 83)
+}
+
 func macOSChargePastTheLimitIsDetectedAfterAPause() {
     var c = Config(); c.limit = 80
     var r = Runtime()
@@ -1653,6 +1659,7 @@ let checks: [() -> Void] = [
     limitChangeEndsThePauseAndAppliesTheNewLimit,
     limitChangeEndsTheReturnToLimitAfterAPause,
     macOSChargePastTheLimitIsDetectedAfterAPause,
+    resumeKeepsTheHoldLevelWhenNotPaused,
     pauseSurvivesUpdateRestartOnly,
     pauseDuringCalibrationOrTopUpChangesNothing,
     topUpOrCalibrationClearsTheReturnToLimit,
