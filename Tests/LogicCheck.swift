@@ -980,6 +980,10 @@ func settingsSearchIgnoresAccentsCaseAndRequiresAllWords() {
     assert(ids("niveau veille") == [.sleepFreeze] && ids("login quit").isEmpty && ids("  ").isEmpty)
 }
 
+func notificationsAreFoundByTheKeepAwakeBannerKeywords() {
+    for q in ["keep awake banner", "batterie bannière", "éveillé alerte", "battery alert"] { assert(searchSettings(q).map(\.id).contains(.notifications), q) }
+}
+
 func settingsIndexIdsAreUnique() {
     assert(Set(settingsIndex.map(\.id)).count == settingsIndex.count)
 }
@@ -1794,6 +1798,7 @@ let checks: [() -> Void] = [
     healthSpanPicksDaysMonthsOrYears,
     healthChartStringsAreTranslated,
     settingsSearchIgnoresAccentsCaseAndRequiresAllWords,
+    notificationsAreFoundByTheKeepAwakeBannerKeywords,
     settingsIndexIdsAreUnique,
     everySettingsRowIDHasAnIndexEntry,
     settingsIndexIsTranslated,

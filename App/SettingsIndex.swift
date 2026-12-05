@@ -34,7 +34,7 @@ let settingsIndex: [SettingsEntry] = [
                   hiddenKeywords: "startup launch boot démarrage lancer ouverture session"),
     SettingsEntry(id: .notifications, pane: .general, label: "Notifications",
                   description: "Shown only while ChargeKeeper is running. Allow ChargeKeeper in System Settings > Notifications.",
-                  hiddenKeywords: "alert banner alerte bannière calibration adapter adaptateur heat chaleur limit limite"),
+                  hiddenKeywords: "alert banner alerte bannière calibration adapter adaptateur heat chaleur limit limite keep awake garder éveillé battery batterie"),
     SettingsEntry(id: .autoUpdate, pane: .general, label: "Install updates automatically",
                   hiddenKeywords: "sparkle mise à jour automatique"),
     SettingsEntry(id: .version, pane: .general, label: "Check for Updates…",
