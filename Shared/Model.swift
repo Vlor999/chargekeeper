@@ -322,6 +322,13 @@ func statusChanged(from old: Status?, to new: Status) -> Bool { old?.withoutSnap
 
 func statusFetchDelay(lastFetch: Date, now: Date) -> TimeInterval { max(0, minSecondsBetweenStatusFetches - now.timeIntervalSince(lastFetch)) }
 
+enum StatusFetch { case withPowerHistory, plain }
+
+func statusFetch(windowOpen: Bool, bannerWaiting: Bool) -> StatusFetch? {
+    if windowOpen { return .withPowerHistory }
+    return bannerWaiting ? .plain : nil
+}
+
 enum Command: Codable {
     case status(includePowerHistory: Bool? = nil)
     case setConfig(Config)
