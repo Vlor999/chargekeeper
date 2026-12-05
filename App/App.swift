@@ -25,7 +25,7 @@ struct ChargeKeeperApp: App {
 
 final class AppModel: ObservableObject {
     @Published var status: Status?
-    @Published var error: String?
+    @Published private(set) var failure: Error?
     @Published var serviceStatus: SMAppService.Status = .notRegistered
     let battery = BatteryLevel()
     let service = SMAppService.daemon(plistName: "com.vlor999.jauge.daemon.plist")
@@ -127,10 +127,13 @@ final class AppModel: ObservableObject {
         if unexplained != sleepDisabledWithoutReason { sleepDisabledWithoutReason = unexplained }
     }
 
+    var error: String? { failure.map { tr($0.localizedDescription) } }
+    var serviceDidNotAnswer: Bool { (failure as? ClientError) == .closedWithoutReply }
+
     private var powerHistoryIfServiceAnswered: [SoCPowerPoint] { error == nil ? status?.socHistory ?? [] : [] }
 
     func enableService() {
-        do { try service.register() } catch { self.error = error.localizedDescription }
+        do { try service.register() } catch { failure = error }
         if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         serviceStatus = service.status
     }
@@ -141,7 +144,7 @@ final class AppModel: ObservableObject {
         case .setConfig(let c) where NoticeKind.calibration.enabled && c.tasks.contains { $0.enabled && $0.action == .calibrate }: requestNotificationPermission()
         default: break
         }
-        do { status = try send(cmd); error = nil } catch { self.error = tr(error.localizedDescription) }
+        do { status = try send(cmd); failure = nil } catch { failure = error }
         if let s = status { notifyCalibration(s.lastCalibration) }
     }
 
@@ -435,6 +438,8 @@ struct MenuView: View {
                 Text(tr("Allow “ChargeKeeper” in System Settings > General > Login Items > Allow in the Background."))
                     .font(.caption).foregroundStyle(.secondary)
                 Button(tr("Open System Settings")) { SMAppService.openSystemSettingsLoginItems() }
+            case .enabled where m.serviceDidNotAnswer:
+                Text(tr(ClientError.closedWithoutReply.localizedDescription)).font(.caption).foregroundStyle(.secondary)
             case .enabled:
                 Text(tr("Starting the service…")).font(.caption).foregroundStyle(.secondary)
             default:
