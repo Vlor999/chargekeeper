@@ -1442,6 +1442,60 @@ func ticksRunOnlyInFullWakeAndHoldsFailSafe() {
     assert(tickGate(systemCapabilities: nil, willSleepPending: true) == .holdReleasingSleepHolds)
 }
 
+func pauseHoldsTheCurrentLevelWithoutChangingTheLimit() {
+    var c = Config(); c.limit = 80; c.drainAboveLimitOnAdapter = true
+    var r = Runtime()
+    _ = tick(c, &r, 83)
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83) && r.state == .pause && r.chargingPaused && c.limit == 80)
+    r = Runtime()
+    assert(tick(c, &r, 60) == .charge(to: 80))
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60) && tick(c, &r, 60) == .hold(at: 60) && c.limit == 80)
+}
+
+func pauseEndsWhenTheAdapterIsPluggedInAgain() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+    assert(tick(c, &r, 59, ac: false) == .charge(to: 80) && !r.chargingPaused)
+    assert(tick(c, &r, 59) == .charge(to: 80) && r.state == .charging)
+}
+
+func pauseOnBatteryChangesNothing() {
+    var r = Runtime(); r.discharge = true
+    let before = r
+    pauseCharging(&r, adapter: false)
+    assert(r == before)
+}
+
+func manualDischargeOverridesAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 85) == .hold(at: 85))
+    r.discharge = true
+    assert(tick(c, &r, 85) == .discharge && tick(c, &r, 80) == .hold(at: 80) && r.chargingPaused)
+}
+
+func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(wireKeys(r).contains("paused"))
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).chargingPaused)
+    assert(!wireKeys(Runtime()).contains("paused"))
+    let older = #"{"discharge":false,"topUp":false,"heatBlocked":false,"idleRecharge":false,"state":"Pause"}"#
+    assert(!(try! JSONDecoder().decode(Runtime.self, from: Data(older.utf8))).chargingPaused)
+}
+
+func userPauseSendsNoLimitNotice() {
+    var latch = NoticeLatch(previousLimit: 80)
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, chargingPaused: true, latch: &latch) == [])
+    assert(serviceNotices(from: .pause, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [.limitReached])
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
@@ -1453,6 +1507,12 @@ let checks: [() -> Void] = [
     manualDischargeStopsAtLimit,
     drainAboveLimitOnAdapterDrainsThenHolds,
     idleRangeKeepsPauseUntilBelowRange,
+    pauseHoldsTheCurrentLevelWithoutChangingTheLimit,
+    pauseEndsWhenTheAdapterIsPluggedInAgain,
+    pauseOnBatteryChangesNothing,
+    manualDischargeOverridesAPause,
+    pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
+    userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,
     heatProtectBlocksThenRechecksAfterHeatWindow,
     calibrationRunsFullCycle,

@@ -119,7 +119,8 @@ final class Daemon {
         if let held = pastLimitEpisode(reading, since: &s.runtime.macOSPastLimitSince, now: now) {
             record(HistoryEntry(event: .chargedPastLimit, percent: held))
         }
-        for n in serviceNotices(from: prev, to: s.runtime.state, adapter: rd.adapter, limit: s.config.limit, latch: &resetOnRestart.notices) {
+        for n in serviceNotices(from: prev, to: s.runtime.state, adapter: rd.adapter, limit: s.config.limit, chargingPaused: s.runtime.chargingPaused,
+                                     latch: &resetOnRestart.notices) {
             switch n {
             case .heatProtect: record(HistoryEntry(event: .heatProtect, temperature: rd.temperature)); notify_post(DarwinNotification.heatProtect.name)
             case .limitReached: notify_post(DarwinNotification.limitReached.name)
@@ -233,7 +234,7 @@ final class Daemon {
             s.runtime.phaseStart = Date()
             s.runtime.calibrationStartSnapshot = on ? runningCalibrationBaseline ?? snapshot(reading) : nil
             record(HistoryEntry(event: on ? .calibrationStarted : .calibrationStopped))
-        case .pause: s.config.limit = clamp(reading.percent, 20, 100); s.runtime.discharge = false
+        case .pause: pauseCharging(&s.runtime, adapter: reading.adapter)
         case .led(let c): s.runtime.ledOverride = c
         case .lowPower(let on): pmset(["-a", "lowpowermode", on ? "1" : "0"])
         case .highPower(let on): pmset(["-a", "powermode", on ? "2" : "0"])

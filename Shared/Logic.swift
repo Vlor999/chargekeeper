@@ -34,6 +34,13 @@ func decide(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     return action
 }
 
+func pauseCharging(_ r: inout Runtime, adapter: Bool) {
+    guard adapter else { return }
+    r.chargingPaused = true
+    r.discharge = false
+    r.holdLevel = nil
+}
+
 private func hold(_ level: Int, _ r: inout Runtime) -> Action {
     if r.holdLevel == nil { r.holdLevel = level }
     return .hold(at: r.holdLevel!)
@@ -41,7 +48,7 @@ private func hold(_ level: Int, _ r: inout Runtime) -> Action {
 
 private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let pct = i.percent
-    if !i.adapter { r.topUp = false }
+    if !i.adapter { r.topUp = false; r.chargingPaused = false }
     if r.discharge && pct <= c.limit { r.discharge = false }
 
     if let phase = r.calibration, let action = calibrationAction(phase, c, &r, i) { return action }
@@ -54,6 +61,11 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     if r.topUp {
         r.state = .topup
         return pct >= 100 ? hold(100, &r) : .charge(to: 100)
+    }
+
+    if r.chargingPaused && !r.discharge {
+        r.state = .pause
+        return hold(pct, &r)
     }
 
     if pct > c.limit && (r.discharge || c.drainAboveLimitOnAdapter) {
@@ -273,14 +285,14 @@ struct NoticeLatch: Equatable {
     var previousLimit: Int?
 }
 
-func serviceNotices(from prev: ChargeState, to now: ChargeState, adapter: Bool, limit: Int, latch l: inout NoticeLatch) -> [ServiceNotice] {
+func serviceNotices(from prev: ChargeState, to now: ChargeState, adapter: Bool, limit: Int, chargingPaused: Bool = false, latch l: inout NoticeLatch) -> [ServiceNotice] {
     let limitChanged = l.previousLimit != limit
     l.previousLimit = limit
     if limitChanged || !adapter { l.limitNoticeSent = false }
     guard adapter else { return [] }
     var out: [ServiceNotice] = []
     if heatProtectStarted(from: prev, to: now) { out.append(.heatProtect) }
-    if limitReached(from: prev, to: now, limitChanged: limitChanged) && !l.limitNoticeSent {
+    if !chargingPaused && limitReached(from: prev, to: now, limitChanged: limitChanged) && !l.limitNoticeSent {
         l.limitNoticeSent = true
         out.append(.limitReached)
     }
