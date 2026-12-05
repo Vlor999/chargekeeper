@@ -1246,7 +1246,7 @@ func legacyInstallNamesUnchanged() {
     assert(socketPath == "/var/run/jauge.sock" && logDir == "/Library/Application Support/Jauge/Logs")
     assert(DarwinNotification.allCases.map(\.name) == ["com.vlor999.jauge.calibrationDone", "com.vlor999.jauge.heatProtect",
                                                         "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached",
-                                                        "com.vlor999.jauge.statusChanged"])
+                                                        "com.vlor999.jauge.statusChanged", "com.vlor999.jauge.keepAwakeLowBattery"])
 }
 
 func taskMergeKeepsNewestLastRunPerTask() {

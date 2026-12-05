@@ -4,7 +4,7 @@ let legacyInstallName = "jauge"
 let socketPath = "/var/run/\(legacyInstallName).sock"
 
 enum DarwinNotification: String, CaseIterable {
-    case calibrationDone, heatProtect, calibrationNeedsAdapter, limitReached, statusChanged
+    case calibrationDone, heatProtect, calibrationNeedsAdapter, limitReached, statusChanged, keepAwakeLowBattery
 
     var name: String { "com.vlor999.\(legacyInstallName).\(rawValue)" }
 }

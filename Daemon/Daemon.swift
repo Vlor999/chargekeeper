@@ -130,7 +130,12 @@ final class Daemon {
 
         let was = s.runtime.keepAwake
         let checked = keepAwakeUntil(was, now: now, adapter: rd.adapter, percent: rd.percent, minBattery: s.config.keepAwakeMinBattery)
-        if was.isOn, !checked.isOn { record(was.hasEnded(at: now) ? HistoryEntry(event: .keepAwakeTimeUp) : HistoryEntry(event: .keepAwakeLowBattery, percent: rd.percent)) }
+        if was.isOn, !checked.isOn {
+            if was.hasEnded(at: now) { record(HistoryEntry(event: .keepAwakeTimeUp)) } else {
+                record(HistoryEntry(event: .keepAwakeLowBattery, percent: rd.percent))
+                notify_post(DarwinNotification.keepAwakeLowBattery.name)
+            }
+        }
         let held = heldKeepAwake(checked)
         s.runtime.keepAwake = held
         let noSleep = sleepDisabledWanted(s.config, a, state: s.runtime.state, adapter: rd.adapter, keepAwake: held.isOn)
