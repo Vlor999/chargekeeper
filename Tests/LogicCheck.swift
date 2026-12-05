@@ -1540,6 +1540,17 @@ func pauseSurvivesUpdateRestartOnly() {
     assert(pauseAtStart(r, updateRestart: true).returnsToLimitAfterPause && !pauseAtStart(r, updateRestart: false).returnsToLimitAfterPause)
 }
 
+func pauseDuringCalibrationOrTopUpChangesNothing() {
+    var calibrating = Runtime(); calibrating.calibration = .chargeFull
+    var toppingUp = Runtime(); toppingUp.topUp = true
+    for before in [calibrating, toppingUp] {
+        var r = before
+        pauseCharging(&r, adapter: true)
+        assert(r == before && !pauseAllowed(before, adapter: true))
+    }
+    assert(pauseAllowed(Runtime(), adapter: true) && !pauseAllowed(Runtime(), adapter: false))
+}
+
 func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
@@ -1578,6 +1589,7 @@ let checks: [() -> Void] = [
     replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
     limitChangeEndsThePauseAndAppliesTheNewLimit,
     pauseSurvivesUpdateRestartOnly,
+    pauseDuringCalibrationOrTopUpChangesNothing,
     pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
     userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,

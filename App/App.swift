@@ -507,7 +507,7 @@ struct MenuView: View {
         HStack {
             Button(r.calibration == nil ? tr("Start Calibration") : tr("Stop Calibration")) { m.run(.calibrate(r.calibration == nil)) }
             Button(tr("Pause")) { m.run(.pause) }
-                .disabled(!s.adapter)
+                .disabled(!pauseAllowed(r, adapter: s.adapter))
         }
         VStack(alignment: .leading, spacing: 2) {
             HStack {

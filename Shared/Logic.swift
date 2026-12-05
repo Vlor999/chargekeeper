@@ -34,8 +34,12 @@ func decide(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     return action
 }
 
+func pauseAllowed(_ r: Runtime, adapter: Bool) -> Bool {
+    adapter && r.calibration == nil && !r.topUp
+}
+
 func pauseCharging(_ r: inout Runtime, adapter: Bool) {
-    guard adapter else { return }
+    guard pauseAllowed(r, adapter: adapter) else { return }
     r.chargingPaused = true
     r.discharge = false
     r.holdLevel = nil
