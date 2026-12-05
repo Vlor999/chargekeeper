@@ -124,7 +124,13 @@ private func macUSBCPortNumber(_ port: io_registry_entry_t) -> Int? {
     return Int(n.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian })
 }
 
-private func isUSBHub(_ device: io_registry_entry_t) -> Bool { registryProperty(device, "bDeviceClass") as? Int == usbHubDeviceClass }
+private func usbDeviceKind(_ device: io_registry_entry_t) -> USBDeviceKind {
+    switch registryProperty(device, "bDeviceClass") as? Int {
+    case usbHubDeviceClass: return .hub
+    case usbBillboardDeviceClass: return .billboard
+    default: return .other
+    }
+}
 
 private func sanitizedDeviceName(_ raw: String) -> String {
     String(raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(usbDeviceNameMaxLength).map(Character.init))
@@ -149,7 +155,7 @@ private func macUSBCPortAbove(_ device: io_registry_entry_t) -> (port: Int, behi
 }
 
 private func usbDevice(_ device: io_registry_entry_t) -> USBDevice {
-    USBDevice(isHub: isUSBHub(device),
+    USBDevice(kind: usbDeviceKind(device),
               productName: (registryProperty(device, "USB Product Name") as? String).map(sanitizedDeviceName),
               powerSinkMilliamps: registryProperty(device, usbPowerSinkAllocationKey) as? Int ?? 0)
 }
