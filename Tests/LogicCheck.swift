@@ -1415,6 +1415,7 @@ func ticksRunOnlyInFullWakeAndHoldsFailSafe() {
     assert(tickGate(systemCapabilities: fullWake, willSleepPending: false) == .run)
     assert(tickGate(systemCapabilities: fullWake, willSleepPending: true) == .holdWithDischargeOff)
     assert(tickGate(systemCapabilities: darkWake, willSleepPending: false) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: darkWake, willSleepPending: true) == .holdWithDischargeOff)
     assert(tickGate(systemCapabilities: nil, willSleepPending: false) == .holdReleasingSleepHolds)
     assert(tickGate(systemCapabilities: nil, willSleepPending: true) == .holdReleasingSleepHolds)
 }
