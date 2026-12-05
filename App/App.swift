@@ -36,6 +36,7 @@ final class AppModel: ObservableObject {
     private var statusChangedToken: Int32?
     private var lastFetch = Date.distantPast
     private var pendingFetch: DispatchWorkItem?
+    private var waitingBanners = BannerQueue<NoticeKind>()
     private var calibrationToken: Int32 = 0, heatToken: Int32 = 0, limitToken: Int32 = 0, adapterToken: Int32 = 0
     var openWindowCount = 0 {
         didSet {
@@ -64,36 +65,55 @@ final class AppModel: ObservableObject {
     }
 
     private func observeServiceSignals() {
-        notify_register_dispatch(DarwinNotification.calibrationDone.name, &calibrationToken, .main) { [weak self] _ in self?.run(.status()) }
-        notify_register_dispatch(DarwinNotification.heatProtect.name, &heatToken, .main) { [weak self] _ in self?.showLiveBanner(for: .heat) }
-        notify_register_dispatch(DarwinNotification.limitReached.name, &limitToken, .main) { [weak self] _ in self?.showLiveBanner(for: .limit) }
-        notify_register_dispatch(DarwinNotification.calibrationNeedsAdapter.name, &adapterToken, .main) { [weak self] _ in self?.showLiveBanner(for: .adapter) }
+        notify_register_dispatch(DarwinNotification.calibrationDone.name, &calibrationToken, .main) { [weak self] _ in self?.bannerNotified(.calibration) }
+        notify_register_dispatch(DarwinNotification.heatProtect.name, &heatToken, .main) { [weak self] _ in self?.bannerNotified(.heat) }
+        notify_register_dispatch(DarwinNotification.limitReached.name, &limitToken, .main) { [weak self] _ in self?.bannerNotified(.limit) }
+        notify_register_dispatch(DarwinNotification.calibrationNeedsAdapter.name, &adapterToken, .main) { [weak self] _ in self?.bannerNotified(.adapter) }
+    }
+
+    private func bannerNotified(_ kind: NoticeKind) {
+        guard kind == .calibration || kind.enabled else { return }
+        waitingBanners.add(kind)
+        fetchStatusAtMostEverySecond()
     }
 
     private func followServiceChanges() {
         guard statusChangedToken == nil else { return }
         var token: Int32 = 0
-        guard notify_register_dispatch(DarwinNotification.statusChanged.name, &token, .main, { [weak self] _ in self?.refreshAtMostEverySecond() }) == NOTIFY_STATUS_OK else { return }
+        guard notify_register_dispatch(DarwinNotification.statusChanged.name, &token, .main, { [weak self] _ in self?.fetchStatusAtMostEverySecond() }) == NOTIFY_STATUS_OK else { return }
         statusChangedToken = token
     }
 
     private func stopFollowingService() {
         statusChangedToken.map { _ = notify_cancel($0) }
         statusChangedToken = nil
+        guard !waitingBanners.keepsPendingFetchOnWindowClose else { return }
         pendingFetch?.cancel()
         pendingFetch = nil
     }
 
-    private func refreshAtMostEverySecond() {
+    private func fetchStatusAtMostEverySecond() {
         guard pendingFetch == nil else { return }
         let wait = statusFetchDelay(lastFetch: lastFetch, now: Date())
-        guard wait > 0 else { return refresh() }
+        guard wait > 0 else { return fetchStatus() }
         let fetch = DispatchWorkItem { [weak self] in
             self?.pendingFetch = nil
-            self?.refresh()
+            self?.fetchStatus()
         }
         pendingFetch = fetch
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: fetch)
+    }
+
+    private func fetchStatus() {
+        let banners = waitingBanners.takeAll()
+        switch statusFetch(windowOpen: openWindowCount > 0, bannerWaiting: !banners.isEmpty) {
+        case .withPowerHistory: refresh()
+        case .plain:
+            lastFetch = Date()
+            run(.status())
+        case nil: return
+        }
+        banners.forEach { showLiveBanner(for: $0) }
     }
 
     func refresh() {
@@ -156,7 +176,6 @@ final class AppModel: ObservableObject {
 
     private func showLiveBanner(for kind: NoticeKind) {
         guard kind.enabled else { return }
-        run(.status())
         guard let s = status, error == nil else { return }
         let n = UNMutableNotificationContent()
         switch kind {

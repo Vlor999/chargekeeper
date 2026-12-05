@@ -893,6 +893,36 @@ func statusFetchRunsNowAfterTheGapElseWaitsForTheRest() {
     assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(0.25)) == minSecondsBetweenStatusFetches - 0.25)
 }
 
+func statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack() {
+    let now = Date(timeIntervalSince1970: 100)
+    assert(statusFetchDelay(lastFetch: now.addingTimeInterval(3600), now: now) == minSecondsBetweenStatusFetches)
+}
+
+func bannerQueueShowsEachWaitingKindOnceThenEmpties() {
+    var queue = BannerQueue<String>()
+    queue.add("heat")
+    queue.add("limit")
+    queue.add("heat")
+    assert(queue.takeAll() == ["heat", "limit"])
+    assert(queue.takeAll().isEmpty)
+}
+
+func windowCloseKeepsThePendingFetchOnlyWhileBannersWait() {
+    var queue = BannerQueue<String>()
+    assert(!queue.keepsPendingFetchOnWindowClose)
+    queue.add("adapter")
+    assert(queue.keepsPendingFetchOnWindowClose)
+    _ = queue.takeAll()
+    assert(!queue.keepsPendingFetchOnWindowClose)
+}
+
+func statusFetchFollowsOpenWindowsElseOnlyWaitingBanners() {
+    assert(statusFetch(windowOpen: true, bannerWaiting: false) == .withPowerHistory)
+    assert(statusFetch(windowOpen: true, bannerWaiting: true) == .withPowerHistory)
+    assert(statusFetch(windowOpen: false, bannerWaiting: true) == .plain)
+    assert(statusFetch(windowOpen: false, bannerWaiting: false) == nil)
+}
+
 func healthHistoryRidesOnlyInItsReply() {
     var wire = healthStatus()
     assert(!String(decoding: try! JSONEncoder().encode(wire), as: UTF8.self).contains("healthHistory"))
@@ -1427,6 +1457,10 @@ let checks: [() -> Void] = [
     healthHistoryRequestRoundTrips,
     statusChangeIgnoresOnlyTheSnapshotReadTime,
     statusFetchRunsNowAfterTheGapElseWaitsForTheRest,
+    statusFetchFollowsOpenWindowsElseOnlyWaitingBanners,
+    statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack,
+    bannerQueueShowsEachWaitingKindOnceThenEmpties,
+    windowCloseKeepsThePendingFetchOnlyWhileBannersWait,
     healthHistoryRidesOnlyInItsReply,
     olderHealthPayloadsDecode,
     healthRangeStartsThreeMonthsOrOneYearBack,
