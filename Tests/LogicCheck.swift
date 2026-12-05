@@ -1401,6 +1401,15 @@ func phoneDrawingPowerNamesADockOverItsZeroMilliampDevices() {
     assert(usbDeviceNamesByMacPort(dock) == [3: "iPhone"])
 }
 
+func directDeviceNamesItsPortOverDevicesBehindAHub() {
+    let devices = [usbEntry("Keyboard", port: 1, behindHub: false), usbEntry("iPhone", port: 1, milliamps: 500)]
+    assert(usbDeviceNamesByMacPort(devices) == [1: "Keyboard"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [1: "Keyboard"])
+    let direct = [usbEntry("Mouse", port: 2, behindHub: false, milliamps: 500), usbEntry("Drive", port: 2, behindHub: false, milliamps: 100)]
+    assert(usbDeviceNamesByMacPort(direct) == [2: "Drive"])
+    assert(usbDeviceNamesByMacPort(direct.reversed()) == [2: "Drive"])
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
@@ -1578,6 +1587,7 @@ let checks: [() -> Void] = [
     devicesBehindAHubWithNoPowerSinkNameNoPort,
     billboardBehindAHubNeverNamesThePort,
     phoneDrawingPowerNamesADockOverItsZeroMilliampDevices,
+    directDeviceNamesItsPortOverDevicesBehindAHub,
 ]
 for check in checks { check() }
 print("logic ok")
