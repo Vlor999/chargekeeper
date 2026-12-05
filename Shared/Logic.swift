@@ -64,9 +64,16 @@ func pauseAtStart(_ r: Runtime, updateRestart: Bool) -> Runtime {
     return started
 }
 
+func resumeFromPause(_ r: inout Runtime) {
+    guard r.chargingPaused || r.returnsToLimitAfterPause else { return }
+    clearPause(&r)
+    r.holdLevel = nil
+}
+
 func pauseEnds(on cmd: Command, limit: Int) -> Bool {
     switch cmd {
-    case .setLimit, .dischargeTo: true
+    case .setLimit(let n): n != limit
+    case .dischargeTo: true
     case .setConfig(let c): c.limit != limit
     default: false
     }

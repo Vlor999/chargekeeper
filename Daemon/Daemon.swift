@@ -211,7 +211,7 @@ final class Daemon {
     func mutate(_ cmd: Command, from source: CommandSource = .user) {
         let limit = s.config.limit
         defer { if source == .user && s.config.limit != limit { record(HistoryEntry(event: .limitChanged, percent: s.config.limit)) } }
-        if pauseEnds(on: cmd, limit: limit) { endPause(&s.runtime) }
+        if pauseEnds(on: cmd, limit: limit) { resumeFromPause(&s.runtime) }
         switch cmd {
         case .status, .healthHistory: break
         case .reenableSleepIfNotWanted: reenableSleepIfNotWanted()

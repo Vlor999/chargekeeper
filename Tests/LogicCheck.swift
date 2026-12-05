@@ -1527,18 +1527,30 @@ func replugAboveTheLimitWithoutAPauseStillHoldsThatLevel() {
 func limitChangeEndsThePauseAndAppliesTheNewLimit() {
     var c = Config(); c.limit = 80
     var changed = c; changed.limit = 75
-    assert(pauseEnds(on: .setLimit(80), limit: 80) && pauseEnds(on: .dischargeTo(70), limit: 80) && pauseEnds(on: .setConfig(changed), limit: 80))
-    assert(!pauseEnds(on: .setConfig(c), limit: 80) && !pauseEnds(on: .topUp(true), limit: 80) && !pauseEnds(on: .pause, limit: 80))
+    assert(pauseEnds(on: .setLimit(75), limit: 80) && pauseEnds(on: .dischargeTo(70), limit: 80) && pauseEnds(on: .setConfig(changed), limit: 80))
+    assert(!pauseEnds(on: .setLimit(80), limit: 80) && !pauseEnds(on: .setConfig(c), limit: 80) && !pauseEnds(on: .pause, limit: 80))
+    var unpaused = Runtime()
+    _ = tick(c, &unpaused, 83)
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     assert(tick(c, &r, 83) == .hold(at: 83))
-    endPause(&r)
-    assert(tick(changed, &r, 83) == .holdWithoutDischarge(at: 75) && !r.chargingPaused)
+    resumeFromPause(&r)
+    assert(tick(changed, &r, 83) == tick(changed, &unpaused, 83) && !r.chargingPaused && !r.returnsToLimitAfterPause)
     r = Runtime()
     pauseCharging(&r, adapter: true)
     assert(tick(c, &r, 60) == .hold(at: 60))
-    endPause(&r); c.limit = 90
+    resumeFromPause(&r); c.limit = 90
     assert(tick(c, &r, 60) == .charge(to: 90))
+}
+
+func limitChangeEndsTheReturnToLimitAfterAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false)
+    assert(tick(c, &r, 83) == .holdWithoutDischarge(at: 80))
+    resumeFromPause(&r); c.limit = 82
+    assert(!r.returnsToLimitAfterPause && r.holdLevel == nil && tick(c, &r, 83) == .hold(at: 83))
 }
 
 func pauseSurvivesUpdateRestartOnly() {
@@ -1599,6 +1611,7 @@ let checks: [() -> Void] = [
     replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
     replugAfterAPauseBelowTheNativeRangeWaitsWithoutDischarge,
     limitChangeEndsThePauseAndAppliesTheNewLimit,
+    limitChangeEndsTheReturnToLimitAfterAPause,
     pauseSurvivesUpdateRestartOnly,
     pauseDuringCalibrationOrTopUpChangesNothing,
     pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
