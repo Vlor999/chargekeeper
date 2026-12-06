@@ -276,6 +276,10 @@ final class Daemon {
         gate = .holdWithDischargeOff
         hw.setDischarge(false)
         log("sleep: discharge off, ticks held until full wake")
+        if s.runtime.noAdapterSince != nil {
+            settleUnplugBeforeSleep(&s.runtime, powerContract: readAdapterPowerContract())
+            save()
+        }
         guard s.config.stopChargingDuringSleep, reading.adapter, s.runtime.state == .charging else { return }
         switch hw.limitStrategy {
         case .smcInhibit: hw.setInhibit(true)

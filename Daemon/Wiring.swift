@@ -8,6 +8,7 @@ var daemon: Daemon!
 var rootPort: io_connect_t = 0
 var keep: [AnyObject] = []
 var keepAwakeEndTimer: Timer?
+var unplugConfirmTimer: Timer?
 var postedStatus: Status?
 var rootDomain: io_service_t = 0
 
@@ -25,6 +26,7 @@ func postStatusChangedIfDifferent(_ status: Status) {
 
 func tickAndPostChange() {
     daemon.tick()
+    tickAtUnplugConfirmation()
     postStatusChangedIfDifferent(daemon.handle(.status()))
 }
 
@@ -62,6 +64,7 @@ func serve() {
         guard let cmd = try? JSONDecoder().decode(Command.self, from: data) else { log("socket: invalid request (\(data.count) bytes)", .warn); return }
         if case .status = cmd { daemon.tick() }
         let status = daemon.handle(cmd)
+        tickAtUnplugConfirmation()
         switch cmd {
         case .status, .healthHistory: break
         default: postStatusChangedIfDifferent(status)
@@ -81,7 +84,7 @@ func watchSleep() {
         switch SystemPowerMessage(rawValue: msg) {
         case .canSystemSleep: IOAllowPowerChange(rootPort, Int(bitPattern: arg))
         case .systemWillSleep: daemon.pauseChargingBeforeSleep(); IOAllowPowerChange(rootPort, Int(bitPattern: arg))
-        case .systemWillNotSleep: daemon.resumeAfterSleep()
+        case .systemWillNotSleep: daemon.resumeAfterSleep(); tickAndPostChange()
         case .systemHasPoweredOn: daemon.resumeAfterSleep(); tickAndPostChange()
         case nil: break
         }
@@ -103,6 +106,15 @@ func tickAtKeepAwakeEnd() {
     let t = Timer(fire: until, interval: 0, repeats: false) { _ in tickAndPostChange(); tickAtKeepAwakeEnd() }
     RunLoop.main.add(t, forMode: .default)
     keepAwakeEndTimer = t
+}
+
+func tickAtUnplugConfirmation() {
+    unplugConfirmTimer?.invalidate()
+    unplugConfirmTimer = nil
+    guard let due = unplugConfirmationDue(daemon.s.runtime), due > Date() else { return }
+    let t = Timer(fire: due, interval: 0, repeats: false) { _ in tickAndPostChange() }
+    RunLoop.main.add(t, forMode: .default)
+    unplugConfirmTimer = t
 }
 
 func runDaemon() -> Never {

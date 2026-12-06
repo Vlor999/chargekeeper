@@ -365,12 +365,19 @@ extension Status {
         let to = { (t: Int) in eta(toPercent: t).map { tr("%@ to %@ %%", $0, number(Double(t))) } }
         switch r.state {
         case .pause where r.chargingPaused: return (tr("Paused"), tr("%@ %% held until unplugged", number(Double(r.holdLevel ?? percent))))
+        case .pause where r.returnsToLimitAfterPause && percent > config.limit: return (tr("Paused"), tr("Held above the %@ %% limit", number(Double(config.limit))))
         case .pause: return (tr("Paused"), tr("%@ %% reached", number(Double(config.limit))))
         case .charging: return (r.state.label, to(config.limit))
         case .topup: return (r.state.label, to(100))
         case .discharging where adapter: return (r.state.label, to(config.limit))
         default: return (r.state.label, nil)
         }
+    }
+
+    var pastLimitAdvice: String {
+        if runtime.state == .discharging { return tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.") }
+        if runtime.chargingPaused { return tr("Battery is above the paused level while plugged in (macOS charged it). Automatic discharge does not apply during a pause, which ends when you unplug.") }
+        return tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.")
     }
 
     var calibrationLine: String? {
@@ -481,7 +488,7 @@ struct MenuView: View {
             .font(.caption)
         }
         if r.macOSPastLimitSince != nil && s.adapter {
-            Label(r.state == .discharging ? tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.") : tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit."), systemImage: "info.circle")
+            Label(s.pastLimitAdvice, systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -494,7 +501,7 @@ struct MenuView: View {
                     .frame(width: 44).multilineTextAlignment(.trailing)
                 Text("%")
             }
-            Slider(value: Binding(get: { limit ?? Double(s.config.limit) }, set: { limit = $0 }), in: 20...100, step: 1) { editing in
+            Slider(value: Binding(get: { limit ?? Double(s.config.limit) }, set: { limit = $0 }), in: Double(chargeLimitPercentRange.lowerBound)...Double(chargeLimitPercentRange.upperBound), step: 1) { editing in
                 if !editing, let l = limit { m.run(.setLimit(Int(l))); limit = nil }
             }
             if s.config.idle {

@@ -89,7 +89,9 @@ private func hold(_ level: Int, _ r: inout Runtime) -> Action {
 
 private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let pct = i.percent
-    if !i.adapter { r.topUp = false; endPause(&r) }
+    if i.adapter { r.noAdapterSince = nil }
+    else if unplugUnconfirmed(&r, now: i.now) { return .hold(at: pct) }
+    else { r.topUp = false; endPause(&r) }
     if pct <= c.limit || r.topUp || r.calibration != nil { r.returnsToLimitAfterPause = false }
     if r.discharge && pct <= c.limit { r.discharge = false }
 
@@ -130,6 +132,23 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     }
     r.state = .charging
     return .charge(to: c.limit)
+}
+
+private func unplugUnconfirmed(_ r: inout Runtime, now: Date) -> Bool {
+    guard r.chargingPaused || r.returnsToLimitAfterPause else { return false }
+    let since = min(r.noAdapterSince ?? now, now)
+    r.noAdapterSince = since
+    return now.timeIntervalSince(since) < unplugConfirmDelay
+}
+
+func unplugConfirmationDue(_ r: Runtime) -> Date? {
+    guard r.chargingPaused || r.returnsToLimitAfterPause, let since = r.noAdapterSince else { return nil }
+    return since.addingTimeInterval(unplugConfirmDelay)
+}
+
+func settleUnplugBeforeSleep(_ r: inout Runtime, powerContract: Bool?) {
+    guard r.noAdapterSince != nil, let powerContract else { return }
+    if powerContract { r.noAdapterSince = nil } else { endPause(&r) }
 }
 
 private func calibrationAction(_ phase: CalibrationPhase, _ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action? {
