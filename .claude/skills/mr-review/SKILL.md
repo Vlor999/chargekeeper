@@ -54,7 +54,7 @@ Also analyse the maturity of the project and ask the user to confirm if you are 
 
 - Consolidate the feedback from all sub-agents into a single comprehensive review document. The rules to consolidate are as follows:
     - If 2/3 agents picked up on the issue, it will remain
-    - If only 1/3 agents picked up on the issue and it is not minor (level 🔴, 🟠), spawn a new agent (`model: "opus"`) whose prompt it is to specifically debunk the issue and determine its validity. If this agent comes back with confirmation, the issue will remain; otherwise, it will be discarded.
+    - If only 1/3 agents picked up on the issue and it is not minor (level 🔴, 🟠), spawn a new agent (`model: "opus"`, `effort: "high"`) whose prompt it is to specifically debunk the issue and determine its validity. If this agent comes back with confirmation, the issue will remain; otherwise, it will be discarded.
     - If only 1/3 agents picked up on the issue and it is minor (level 🟡), it can be discarded without spawning a new agent.
 
 
