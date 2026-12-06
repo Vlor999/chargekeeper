@@ -13,6 +13,7 @@ After [0011](0011-continuous-powermetrics-in-service.md), the user asked why the
 - Off stops `powermetrics`, clears the history and hides the graph. A change restarts `powermetrics` and keeps the history; each point records its own interval for gap splitting.
 - The history window stays 5 min.
 - While a window is open, the app refreshes every min(2 s, interval), at the user's request after trying 1 s.
+- Amended by [#94](https://github.com/Vlor999/chargekeeper/pull/94) (2026-11-30): the app no longer refreshes on a timer. While a window is open it fetches the status when the service posts `statusChanged`, which it does at each new powermetrics sample (so at the sampling interval when power history is on) and when a tick or a command changes the status; at most one fetch per second (`minSecondsBetweenStatusFetches`).
 
 ## Alternatives considered
 
@@ -25,5 +26,5 @@ Offered to the user on 2026-11-09: a 1–60 s slider clamped by the service (rej
 
 ## Sources
 
-- PR #33; commit 9e5ac19; `Shared/Model.swift` (`PowerInterval`).
+- PR #33; commit 9e5ac19; PR #94 (refresh on `statusChanged`); `Shared/Model.swift` (`PowerInterval`).
 - Session `1423c34d-7115-4154-a9e9-76950d0d300e.jsonl` (2026-11-09): list, Off and 5 min window answered by the user; app refresh at min(2 s, interval) asked by the user.
