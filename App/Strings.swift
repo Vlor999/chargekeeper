@@ -93,6 +93,7 @@ let french: [String: String] = [
     "Paused": "En pause",
     "%@ %% reached": "%@ %% atteint",
     "%@ %% held until unplugged": "%@ %% maintenu jusqu'au débranchement",
+    "Held above the %@ %% limit": "Maintenu au-dessus de la limite de %@ %%",
     "%@ to %@ %%": "%@ jusqu'à %@ %%",
     "Step %d/%d": "Étape %d/%d",
     "Charge to %@ %%": "Charge à %@ %%",
@@ -306,6 +307,8 @@ let french: [String: String] = [
     "macOS charged the battery above %@ %%": "macOS a chargé la batterie au-delà de %@ %%",
     "Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.":
         "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper maintient ce niveau sans décharger. Activez la décharge automatique pour revenir à la limite.",
+    "Battery is above the paused level while plugged in (macOS charged it). Automatic discharge does not apply during a pause, which ends when you unplug.":
+        "La batterie dépasse le niveau mis en pause sur secteur (chargée par macOS). La décharge automatique ne s'applique pas pendant une pause, qui prend fin au débranchement.",
     "Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.":
         "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper la décharge jusqu'à la limite.",
     "macOS battery settings": "Réglages de batterie de macOS",
