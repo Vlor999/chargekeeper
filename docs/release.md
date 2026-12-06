@@ -61,7 +61,7 @@ Dependabot bumps the GitHub Actions only. Sparkle is pinned by commit in `projec
 ## Rerun a release
 
 ```sh
-gh workflow run release.yml
+gh workflow run release.yml --ref main
 ```
 
 ## Check a release
