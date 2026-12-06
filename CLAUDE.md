@@ -7,6 +7,7 @@ macOS menu bar app (SwiftUI) + root service (`chargekeeperctl daemon`, registere
 ```sh
 make check   # charging policy self-test
 make         # Release build (Developer ID identity in the keychain)
+"${CHARGEKEEPER_SIM:-$HOME/dev/chargekeeper-sim}"/sim check . --ref HEAD   # simulated hardware scenarios, when the kit is present (.claude/rules/test.md § Simulator)
 ```
 
 ## Rules
@@ -16,12 +17,12 @@ make         # Release build (Developer ID identity in the keychain)
 - Every visible change: simulation report validated once by the user (`.claude/rules/test.md` § Simulator), or a local demo (rendered snapshot or local build in `/Applications`) validated by the user when the kit does not cover the change, before commit/release. No release without validation.
 - Branches: work on `dev` (or a branch → PR to `dev`). `main` only accepts PRs from `dev`; a merge with a new `VERSION` triggers the release.
 - Detailed rules: `.claude/rules/` (`project`, `swift`, `test`, `subagents`).
-- Skills: `worktree` (task → PR to `dev`), `mr-review` (PR review), `grill-me` (stress-test a plan).
+- Skills: `worktree` (task → PR to `dev`), `mr-review` (PR review), `grilling` (global, stress-test a plan).
 - Release and secrets: `docs/release.md`.
 
 ## Dev workflow
 
-- Checks: `make check` then `make`
+- Checks: `make check`, `make`, then `sim check` when the kit is present (§ Checks)
 - Quality gates: `uv run --script ${CLAUDE_PLUGIN_ROOT}/skills/ub-mode/scripts/quality.py --base origin/dev` (`${CLAUDE_PLUGIN_ROOT}` is the root of the `dev-workflow` plugin and is not set in the shell: substitute the plugin's path; ignores `.swift` files today)
 - Architecture rules: `.claude/rules/swift.md`, `.claude/rules/test.md`
 - Agent rules: `.claude/rules/subagents.md`, `.claude/rules/project.md`

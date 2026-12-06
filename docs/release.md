@@ -2,6 +2,8 @@
 
 Push to `main` with a `VERSION` that has no release yet → `release.yml` builds, signs, notarizes, publishes `ChargeKeeper-<version>.dmg` + `appcast.xml`, then updates the Homebrew cask.
 
+Before bumping `VERSION`: `sim check <clone> --ref origin/dev` green when the simulation kit is present (`.claude/rules/test.md` § Simulator), and the manual checks the kit does not cover done on a local build.
+
 The tag `v<version>` is created on the commit the workflow checked out and built (`GITHUB_SHA`), not on the default branch (`dev`). If the tag already exists, GitHub keeps it where it is and ignores the target.
 
 - `CFBundleVersion` is `BUNDLE_VERSION` in the `Makefile`: `1.2.3` → `10203`, because Sparkle compares it to order updates.
