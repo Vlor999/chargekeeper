@@ -15,7 +15,7 @@ A menu bar app stays launched all day, and most of the time none of its windows 
 - Work that must go on without a window lives in the root service. The only continuous one is `powermetrics` ([0011](0011-continuous-powermetrics-in-service.md)); keep awake reuses the service's existing 5 s loop ([0008](0008-keep-awake-in-root-service.md)).
 - Amended by [#83](https://github.com/Vlor999/chargekeeper/pull/83) (2026-11-30) and [#100](https://github.com/Vlor999/chargekeeper/pull/100) (2026-12-05): the service has no 5 s loop. Keep awake has a one-shot end timer, and its battery threshold is checked on every tick (power source changes, the 30 s loop, `.status` requests); ticks run only in full wake.
 - Service events reach the app through Darwin notifications; Sparkle calls its delegate on its own schedule.
-- Amended by [#99](https://github.com/Vlor999/chargekeeper/pull/99) and [#106](https://github.com/Vlor999/chargekeeper/pull/106) (2026-12-05): a banner notification (`heatProtect`, `limitReached`, `calibrationNeedsAdapter`, `calibrationDone`, `keepAwakeLowBattery`) received with no window open makes one `.status` fetch, without power history, because the banner needs the service's state and the notification carries none. It shares the one-fetch-per-second throttle with `statusChanged`, and a pending fetch with banners waiting is kept when the last window closes.
+- Amended by [#99](https://github.com/Vlor999/chargekeeper/pull/99) and [#106](https://github.com/Vlor999/chargekeeper/pull/106) (2026-12-05): a banner notification received with no window open makes one `.status` fetch, without power history, because the banner needs the service's state and the notification carries none. That fetch dates from the first banners ([#19](https://github.com/Vlor999/chargekeeper/pull/19), 2026-10-30); #99 queues the banners and puts the fetch under the one-fetch-per-second throttle of `statusChanged` (a pending fetch with banners waiting is kept when the last window closes), and #106 adds the `keepAwakeLowBattery` banner to `heatProtect`, `limitReached`, `calibrationNeedsAdapter` and `calibrationDone`.
 - After a UI change, CPU and memory are measured with the menu closed.
 
 ## Alternatives considered
@@ -32,5 +32,5 @@ Not recorded for the rule itself. For PR #49, the timer-only fix without the occ
 ## Sources
 
 - `.claude/rules/project.md` § Validation; commit e827a71 (pause animation and polling while no window is open).
-- PR #49 (issue #45), with menu-closed measurements; issue #53, closed by PR #94; PR #83 (no 5 s loop), PR #99 and PR #106 (banner fetch with no window), PR #100 (ticks only in full wake).
+- PR #49 (issue #45), with menu-closed measurements; issue #53, closed by PR #94; PR #83 (no 5 s loop), PR #19 (banner fetch with no window), PR #99 (throttled), PR #106 (keep awake banner), PR #100 (ticks only in full wake).
 - Session `14c501bc-6dc3-4e47-9d36-64bf41fd5ecf.jsonl` (2026-11-25): user asked to stop the timer firing every 1–2 s with no window; session `1bce4229-4b17-4a84-a68c-d9b8cf4face4.jsonl` (2026-11-25): demo and measurements.
