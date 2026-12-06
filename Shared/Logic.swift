@@ -146,6 +146,11 @@ func unplugConfirmationDue(_ r: Runtime) -> Date? {
     return since.addingTimeInterval(unplugConfirmDelay)
 }
 
+func settleUnplugBeforeSleep(_ r: inout Runtime, adapter: Bool) {
+    guard r.noAdapterSince != nil else { return }
+    if adapter { r.noAdapterSince = nil } else { endPause(&r) }
+}
+
 private func calibrationAction(_ phase: CalibrationPhase, _ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action? {
     let pct = i.percent
     r.state = .calibration

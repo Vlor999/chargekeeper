@@ -1544,6 +1544,34 @@ func unplugConfirmationIsDueOnlyWhileAPauseWaitsForIt() {
     assert(unplugConfirmationDue(r) == at(101 + unplugConfirmDelay))
 }
 
+func anUnplugStillAbsentBeforeSleepEndsThePause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
+    settleUnplugBeforeSleep(&r, adapter: false)
+    assert(!r.chargingPaused && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 62, at: 5000) == .charge(to: 80))
+}
+
+func anAdapterReadBeforeSleepClearsAStaleUnplugReading() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
+    settleUnplugBeforeSleep(&r, adapter: true)
+    assert(r.chargingPaused && unplugConfirmationDue(r) == nil)
+    assert(tick(c, &r, 60, ac: false, at: 5000) == .hold(at: 60) && r.chargingPaused)
+}
+
+func sleepWithoutAPendingUnplugLeavesThePause() {
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    let before = r
+    settleUnplugBeforeSleep(&r, adapter: false)
+    assert(r == before)
+}
+
 func pauseEndsWhenTheAdapterIsPluggedInAgain() {
     var c = Config(); c.limit = 80
     var r = Runtime()
@@ -1747,6 +1775,9 @@ let checks: [() -> Void] = [
     anAdapterReadingRestartsTheUnplugConfirmDelay,
     aSingleNoAdapterReadingKeepsTheReturnToLimit,
     unplugConfirmationIsDueOnlyWhileAPauseWaitsForIt,
+    anUnplugStillAbsentBeforeSleepEndsThePause,
+    anAdapterReadBeforeSleepClearsAStaleUnplugReading,
+    sleepWithoutAPendingUnplugLeavesThePause,
     pauseOnBatteryChangesNothing,
     manualDischargeOverridesAPause,
     pauseDuringManualDischargeStopsTheDischarge,
