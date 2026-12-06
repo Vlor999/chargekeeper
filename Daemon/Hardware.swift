@@ -37,13 +37,21 @@ private func portControllerReadings(_ portControllers: Any?) -> [PortControllerR
     }
 }
 
-func readBattery(dischargeForced: Bool) -> Reading? {
+private func smartBatteryProperties() -> [String: Any]? {
     let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
     guard s != 0 else { return nil }
     defer { IOObjectRelease(s) }
     var props: Unmanaged<CFMutableDictionary>?
-    guard IORegistryEntryCreateCFProperties(s, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-          let p = props?.takeRetainedValue() as? [String: Any] else { return nil }
+    guard IORegistryEntryCreateCFProperties(s, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS else { return nil }
+    return props?.takeRetainedValue() as? [String: Any]
+}
+
+func readAdapterPowerContract() -> Bool? {
+    smartBatteryProperties().flatMap { adapterPowerContract(portControllerReadings($0["PortControllerInfo"])) }
+}
+
+func readBattery(dischargeForced: Bool) -> Reading? {
+    guard let p = smartBatteryProperties() else { return nil }
 
     var r = Reading()
     let cur = p["CurrentCapacity"] as? Int ?? 0, max = p["MaxCapacity"] as? Int ?? 100

@@ -1549,7 +1549,7 @@ func anUnplugStillAbsentBeforeSleepEndsThePause() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
-    settleUnplugBeforeSleep(&r, adapter: false)
+    settleUnplugBeforeSleep(&r, powerContract: false)
     assert(!r.chargingPaused && r.returnsToLimitAfterPause)
     assert(tick(c, &r, 62, at: 5000) == .charge(to: 80))
 }
@@ -1559,7 +1559,7 @@ func anAdapterReadBeforeSleepClearsAStaleUnplugReading() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
-    settleUnplugBeforeSleep(&r, adapter: true)
+    settleUnplugBeforeSleep(&r, powerContract: true)
     assert(r.chargingPaused && unplugConfirmationDue(r) == nil)
     assert(tick(c, &r, 60, ac: false, at: 5000) == .hold(at: 60) && r.chargingPaused)
 }
@@ -1568,8 +1568,18 @@ func sleepWithoutAPendingUnplugLeavesThePause() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     let before = r
-    settleUnplugBeforeSleep(&r, adapter: false)
+    settleUnplugBeforeSleep(&r, powerContract: false)
     assert(r == before)
+}
+
+func withoutAPowerContractAPendingUnplugWaitsForWake() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
+    let before = r
+    settleUnplugBeforeSleep(&r, powerContract: nil)
+    assert(r == before && unplugConfirmationDue(r) == at(101 + unplugConfirmDelay))
 }
 
 func aClockSetBackRestartsTheUnplugConfirmDelay() {
@@ -1788,6 +1798,7 @@ let checks: [() -> Void] = [
     anUnplugStillAbsentBeforeSleepEndsThePause,
     anAdapterReadBeforeSleepClearsAStaleUnplugReading,
     sleepWithoutAPendingUnplugLeavesThePause,
+    withoutAPowerContractAPendingUnplugWaitsForWake,
     aClockSetBackRestartsTheUnplugConfirmDelay,
     pauseOnBatteryChangesNothing,
     manualDischargeOverridesAPause,
