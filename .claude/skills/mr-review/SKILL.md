@@ -47,14 +47,14 @@ Also analyse the maturity of the project and ask the user to confirm if you are 
 
 ## Step 3 — Code Review
 
-- Spawn 3 sub-agents (`model: "sonnet"`) simultaneously to review the code in parallel, they must review the whole of changes in the pull request, and provide detailed feedback on potential issues, improvements, and adherence to project rules. The goal of spawning several agents to do the same task is to select only relevant candidates for the final consolidated review.
+- Spawn 3 sub-agents (`model: "opus"`, `effort: "high"`) simultaneously to review the code in parallel, they must review the whole of changes in the pull request, and provide detailed feedback on potential issues, improvements, and adherence to project rules. The goal of spawning several agents to do the same task is to select only relevant candidates for the final consolidated review.
     - Sub-agents should review the code that was changed and its dependencies
     - A finding is blocking only when the PR introduces or activates the issue. A pre-existing issue should be reported as contextual information, but must not be classified as a blocking finding unless the PR changes its reachability, severity, or impact.
     - Be extra mindful of afferent and efferent dependencies in the code. Make sure to consider how changes in the codebase can affect other parts
 
 - Consolidate the feedback from all sub-agents into a single comprehensive review document. The rules to consolidate are as follows:
     - If 2/3 agents picked up on the issue, it will remain
-    - If only 1/3 agents picked up on the issue and it is not minor (level 🔴, 🟠), spawn a new agent (`model: "opus"`) whose prompt it is to specifically debunk the issue and determine its validity. If this agent comes back with confirmation, the issue will remain; otherwise, it will be discarded.
+    - If only 1/3 agents picked up on the issue and it is not minor (level 🔴, 🟠), spawn a new agent (`model: "opus"`, `effort: "high"`) whose prompt it is to specifically debunk the issue and determine its validity. If this agent comes back with confirmation, the issue will remain; otherwise, it will be discarded.
     - If only 1/3 agents picked up on the issue and it is minor (level 🟡), it can be discarded without spawning a new agent.
 
 
@@ -69,7 +69,7 @@ The review table should be as follows:
 
 ## Step 4 — Technical Validation
 
-Spawn a sub-agent (`model: "sonnet"`) that will verify that each issue identified in the review table is technically valid and reproducible.
+Spawn a sub-agent (`model: "opus"`, `effort: "high"`) that will verify that each issue identified in the review table is technically valid and reproducible.
 
 - Verify each issue against the codebase and its dependencies.
 - Confirm that the issue is introduced or activated by the PR.

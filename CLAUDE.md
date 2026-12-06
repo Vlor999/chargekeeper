@@ -22,10 +22,10 @@ make         # Release build (Developer ID identity in the keychain)
 ## Dev workflow
 
 - Checks: `make check` then `make`
-- Quality gates: `uv run --script /Users/adnet/dev/jarvis-project/plugins/dev-workflow/skills/ub-mode/scripts/quality.py --base origin/dev` (ignores `.swift` files today)
+- Quality gates: `uv run --script ${CLAUDE_PLUGIN_ROOT}/skills/ub-mode/scripts/quality.py --base origin/dev` (`${CLAUDE_PLUGIN_ROOT}` is the root of the `dev-workflow` plugin and is not set in the shell: substitute the plugin's path; ignores `.swift` files today)
 - Architecture rules: `.claude/rules/swift.md`, `.claude/rules/test.md`
 - Agent rules: `.claude/rules/subagents.md`, `.claude/rules/project.md`
 - Tickets: GitHub Issues of `Vlor999/chargekeeper`
 - Worktrees: `.claude/worktrees/<slug>`
 - Base branch: `dev`
-- Docs: PR body (`## Choices and caveats`) only
+- Docs: decisions hard to reverse in `docs/adr/` (format in `docs/adr/README.md`); per-PR choices in the PR body (`## Choices and caveats`)

@@ -11,6 +11,7 @@ The service turns on states that are harmful if left behind: forced discharge (S
 
 - On stop and on the exit before an update (`stop()`, `exitForUpdate()`), the service turns discharge off and releases its sleep holds (`releaseSleepHolds()`).
 - At every start, `recoverFromPreviousRun()` re-enables sleep before anything else and clears keep awake, unless the previous run ended with an update restart.
+- Amended by [#104](https://github.com/Vlor999/chargekeeper/pull/104) (2026-12-05): the charging pause (`Runtime.chargingPaused`) and the return to the limit after it follow the same rule: cleared by `stop()`, and cleared at start (`pauseAtStart`) unless the previous run ended with an update restart.
 - The update restart is marked in `state.json` (`updateRestart`) by `exitForUpdate()`, and the marker is consumed and saved at start, so a later crash or reboot cannot reuse it.
 - A previous run that did not save the `exit` state is logged as a crash warning (not on a first start).
 
@@ -26,5 +27,5 @@ During the keep awake review (2026-11-20), keeping sleep disabled across an upda
 ## Sources
 
 - `.claude/rules/project.md` § Security (battery safety, keep awake cleared on stop and crash recovery).
-- Commit b6f2fec (reset sleep setting on service start), PR #35, commits 15f75ce and 732a8ad, PR #60 (`recoverFromPreviousRun`, `releaseSleepHolds`).
+- Commit b6f2fec (reset sleep setting on service start), PR #35, commits 15f75ce and 732a8ad, PR #60 (`recoverFromPreviousRun`, `releaseSleepHolds`), PR #104 (`pauseAtStart`).
 - Session `8de6f498-8302-4211-be38-eae9f3814e5a.jsonl` (2026-11-20): review finding that keep awake came back after a crash, fixed to survive only an update.
