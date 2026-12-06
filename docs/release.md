@@ -2,6 +2,8 @@
 
 Push to `main` with a `VERSION` that has no release yet → `release.yml` builds, signs, notarizes, publishes `ChargeKeeper-<version>.dmg` + `appcast.xml`, then updates the Homebrew cask.
 
+The tag `v<version>` is created on the commit the workflow checked out and built (`GITHUB_SHA`), not on the default branch (`dev`).
+
 - `CFBundleVersion` is `BUNDLE_VERSION` in the `Makefile`: `1.2.3` → `10203`, because Sparkle compares it to order updates.
 - The service binary is signed with the identifier `com.vlor999.jauge.service` (`--identifier` in `project.yml` and `scripts/package.sh`): launchd identifies the daemon by its signed identifier.
 

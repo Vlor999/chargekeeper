@@ -112,7 +112,7 @@ jobs:
             --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/" \
             --link https://vlor999.github.io/chargekeeper/ build/updates
           rm "$RUNNER_TEMP/ed.key"
-          gh release create "v$V" "build/ChargeKeeper-$V.dmg" build/updates/appcast.xml --title "ChargeKeeper v$V" --notes \
+          gh release create "v$V" "build/ChargeKeeper-$V.dmg" build/updates/appcast.xml --target "$GITHUB_SHA" --title "ChargeKeeper v$V" --notes \
             "Download: https://vlor999.github.io/chargekeeper/
 
           - Signed and notarized by Apple. Apple silicon Macs, macOS 14 or later.
