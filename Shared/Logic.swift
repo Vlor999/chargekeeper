@@ -136,7 +136,7 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
 
 private func unplugUnconfirmed(_ r: inout Runtime, now: Date) -> Bool {
     guard r.chargingPaused || r.returnsToLimitAfterPause else { return false }
-    let since = r.noAdapterSince ?? now
+    let since = min(r.noAdapterSince ?? now, now)
     r.noAdapterSince = since
     return now.timeIntervalSince(since) < unplugConfirmDelay
 }
