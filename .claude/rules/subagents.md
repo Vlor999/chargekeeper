@@ -10,7 +10,8 @@ description: "Protocol for implementation and review subagents on ChargeKeeper: 
 
 - **Model**: set on every launch (`model` of the Agent tool), based on the task.
   - Opus: implementation (code, tests, PR), design, security review, bug with an unknown cause.
-  - Sonnet: bounded, mechanical task (docs, renaming, repetitive migration), `mr-review` reviewers.
+  - Opus with effort `high` (`effort` of the Agent tool): `mr-review` reviewers (user preference).
+  - Sonnet: bounded, mechanical task (docs, renaming, repetitive migration).
   - Haiku: read-only search and exploration.
   - Fable: planning or extreme fixes. **Ask the user first.**
   When in doubt, the more capable one, except Fable.
