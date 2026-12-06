@@ -492,7 +492,7 @@ struct TaskRow: View {
                 DatePicker("", selection: $task.start).labelsHidden()
             }
             if task.action == .setLimit || task.action == .dischargeTo {
-                Stepper(tr("Value: %d %%", task.value), value: $task.value, in: 20...100)
+                Stepper(tr("Value: %d %%", task.value), value: $task.value, in: chargeLimitPercentRange)
             }
         }
     }

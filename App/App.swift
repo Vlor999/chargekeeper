@@ -494,7 +494,7 @@ struct MenuView: View {
                     .frame(width: 44).multilineTextAlignment(.trailing)
                 Text("%")
             }
-            Slider(value: Binding(get: { limit ?? Double(s.config.limit) }, set: { limit = $0 }), in: 20...100, step: 1) { editing in
+            Slider(value: Binding(get: { limit ?? Double(s.config.limit) }, set: { limit = $0 }), in: Double(chargeLimitPercentRange.lowerBound)...Double(chargeLimitPercentRange.upperBound), step: 1) { editing in
                 if !editing, let l = limit { m.run(.setLimit(Int(l))); limit = nil }
             }
             if s.config.idle {
