@@ -204,7 +204,7 @@ struct Runtime: Codable, Equatable {
     var state: ChargeState = .charging
     var calibrationStartSnapshot: BatterySnapshot?
     var macOSPastLimitSince: Date?
-    var noAdapterReadingUnconfirmed = false
+    var noAdapterSince: Date?
     private var keepAwakeUntil: Date?
     private var paused: Bool?
     var chargingPaused: Bool {

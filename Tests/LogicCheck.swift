@@ -1500,23 +1500,48 @@ func aSingleNoAdapterReadingKeepsThePauseWithoutDischarge() {
     assert(tick(c, &r, 61, ac: false) == .hold(at: 61) && r.chargingPaused)
 }
 
-func twoNoAdapterReadingsInARowEndThePause() {
+func noAdapterReadingsEndThePauseOnlyOnceTheConfirmDelayHasPassed() {
     var c = Config(); c.limit = 80
     var r = Runtime()
     pauseCharging(&r, adapter: true)
-    assert(tick(c, &r, 60) == .hold(at: 60))
-    _ = tick(c, &r, 60, ac: false)
-    assert(tick(c, &r, 60, ac: false) == .charge(to: 80) && !r.chargingPaused && r.state == .discharging)
+    assert(tick(c, &r, 60, at: 100) == .hold(at: 60))
+    assert(tick(c, &r, 60, ac: false, at: 101) == .hold(at: 60))
+    assert(tick(c, &r, 60, ac: false, at: 101 + unplugConfirmDelay - 1) == .hold(at: 60) && r.chargingPaused)
+    assert(tick(c, &r, 60, ac: false, at: 101 + unplugConfirmDelay) == .charge(to: 80) && !r.chargingPaused && r.state == .discharging)
+}
+
+func anAdapterReadingRestartsTheUnplugConfirmDelay() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100)
+    _ = tick(c, &r, 60, ac: false, at: 101)
+    _ = tick(c, &r, 60, at: 105)
+    assert(tick(c, &r, 60, ac: false, at: 101 + unplugConfirmDelay) == .hold(at: 60) && r.chargingPaused)
+    assert(unplugConfirmationDue(r) == at(101 + 2 * unplugConfirmDelay))
 }
 
 func aSingleNoAdapterReadingKeepsTheReturnToLimit() {
     var c = Config(); c.limit = 70
     var r = Runtime()
     pauseCharging(&r, adapter: true)
-    _ = tick(c, &r, 85); _ = tick(c, &r, 85, ac: false); _ = tick(c, &r, 85, ac: false)
-    assert(tick(c, &r, 85) == .hold(at: 85) && r.returnsToLimitAfterPause)
-    assert(tick(c, &r, 86, ac: false) == .hold(at: 86) && r.returnsToLimitAfterPause)
-    assert(tick(c, &r, 86) == .hold(at: 85))
+    _ = tick(c, &r, 85); _ = tick(c, &r, 85, ac: false); _ = tick(c, &r, 85, ac: false, at: unplugConfirmDelay)
+    assert(tick(c, &r, 85, at: 100) == .hold(at: 85) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 86, ac: false, at: 101) == .hold(at: 86) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 86, at: 102) == .hold(at: 85))
+}
+
+func unplugConfirmationIsDueOnlyWhileAPauseWaitsForIt() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    _ = tick(c, &r, 60, ac: false, at: 100)
+    assert(unplugConfirmationDue(r) == nil)
+    r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100)
+    assert(unplugConfirmationDue(r) == nil)
+    _ = tick(c, &r, 60, ac: false, at: 101)
+    assert(unplugConfirmationDue(r) == at(101 + unplugConfirmDelay))
 }
 
 func pauseEndsWhenTheAdapterIsPluggedInAgain() {
@@ -1525,7 +1550,7 @@ func pauseEndsWhenTheAdapterIsPluggedInAgain() {
     pauseCharging(&r, adapter: true)
     assert(tick(c, &r, 60) == .hold(at: 60))
     _ = tick(c, &r, 59, ac: false)
-    assert(tick(c, &r, 59, ac: false) == .charge(to: 80) && !r.chargingPaused)
+    assert(tick(c, &r, 59, ac: false, at: unplugConfirmDelay) == .charge(to: 80) && !r.chargingPaused)
     assert(tick(c, &r, 59) == .charge(to: 80) && r.state == .charging)
 }
 
@@ -1567,7 +1592,7 @@ func replugAfterAPauseHoldsTheSavedLimit() {
     pauseCharging(&r, adapter: true)
     assert(tick(c, &r, 83) == .hold(at: 83))
     _ = tick(c, &r, 83, ac: false)
-    assert(tick(c, &r, 83, ac: false) == .charge(to: 80))
+    assert(tick(c, &r, 83, ac: false, at: unplugConfirmDelay) == .charge(to: 80))
     assert(tick(c, &r, 83) == .hold(at: 80) && tick(c, &r, 81) == .hold(at: 80) && r.returnsToLimitAfterPause)
     assert(tick(c, &r, 80) == .hold(at: 80) && !r.returnsToLimitAfterPause)
 }
@@ -1578,10 +1603,10 @@ func replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel() {
     pauseCharging(&r, adapter: true)
     assert(tick(c, &r, 75) == .hold(at: 75))
     _ = tick(c, &r, 75, ac: false)
-    assert(tick(c, &r, 75, ac: false) == .charge(to: 70))
+    assert(tick(c, &r, 75, ac: false, at: unplugConfirmDelay) == .charge(to: 70))
     assert(tick(c, &r, 74) == .hold(at: 74) && tick(c, &r, 75) == .hold(at: 74) && tick(c, &r, 73) == .hold(at: 74) && r.returnsToLimitAfterPause)
     _ = tick(c, &r, 69, ac: false)
-    assert(tick(c, &r, 69, ac: false) == .charge(to: 70) && !r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 69, ac: false, at: unplugConfirmDelay) == .charge(to: 70) && !r.returnsToLimitAfterPause)
     assert(tick(c, &r, 69) == .charge(to: 70))
 }
 
@@ -1626,7 +1651,7 @@ func macOSChargePastTheLimitIsDetectedAfterAPause() {
     var c = Config(); c.limit = 80
     var r = Runtime()
     pauseCharging(&r, adapter: true)
-    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
     let a = tick(c, &r, 95)
     var since: Date?
     assert(r.returnsToLimitAfterPause && pastLimitEpisode(PastLimitReading(action: a, state: r.state, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
@@ -1637,7 +1662,7 @@ func limitChangeEndsTheReturnToLimitAfterAPause() {
     var c = Config(); c.limit = 80
     var r = Runtime()
     pauseCharging(&r, adapter: true)
-    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
     assert(tick(c, &r, 83) == .hold(at: 80))
     resumeFromPause(&r); c.limit = 82
     assert(!r.returnsToLimitAfterPause && r.holdLevel == nil && tick(c, &r, 83) == .hold(at: 83))
@@ -1648,7 +1673,7 @@ func pauseSurvivesUpdateRestartOnly() {
     var r = Runtime()
     pauseCharging(&r, adapter: true)
     assert(pauseAtStart(r, updateRestart: true).chargingPaused && !pauseAtStart(r, updateRestart: false).chargingPaused)
-    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
     assert(pauseAtStart(r, updateRestart: true).returnsToLimitAfterPause && !pauseAtStart(r, updateRestart: false).returnsToLimitAfterPause)
 }
 
@@ -1668,7 +1693,7 @@ func topUpOrCalibrationClearsTheReturnToLimit() {
     for start in [{ (r: inout Runtime) in r.topUp = true }, { (r: inout Runtime) in r.calibration = .chargeFull }] {
         var r = Runtime()
         pauseCharging(&r, adapter: true)
-        _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false)
+        _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
         assert(tick(c, &r, 83) == .hold(at: 80))
         start(&r)
         _ = tick(c, &r, 83)
@@ -1680,7 +1705,7 @@ func pauseEndedSurvivesTheStateFileUntilCleared() {
     var c = Config(); c.limit = 80
     var r = Runtime()
     pauseCharging(&r, adapter: true)
-    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
     assert(wireKeys(r).contains("pauseEnded") && !wireKeys(r).contains("paused"))
     assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).returnsToLimitAfterPause)
     _ = tick(c, &r, 80)
@@ -1718,8 +1743,10 @@ let checks: [() -> Void] = [
     pauseHoldsTheCurrentLevelWithoutChangingTheLimit,
     pauseEndsWhenTheAdapterIsPluggedInAgain,
     aSingleNoAdapterReadingKeepsThePauseWithoutDischarge,
-    twoNoAdapterReadingsInARowEndThePause,
+    noAdapterReadingsEndThePauseOnlyOnceTheConfirmDelayHasPassed,
+    anAdapterReadingRestartsTheUnplugConfirmDelay,
     aSingleNoAdapterReadingKeepsTheReturnToLimit,
+    unplugConfirmationIsDueOnlyWhileAPauseWaitsForIt,
     pauseOnBatteryChangesNothing,
     manualDischargeOverridesAPause,
     pauseDuringManualDischargeStopsTheDischarge,

@@ -89,8 +89,8 @@ private func hold(_ level: Int, _ r: inout Runtime) -> Action {
 
 private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let pct = i.percent
-    if i.adapter { r.noAdapterReadingUnconfirmed = false }
-    else if firstUnconfirmedNoAdapterReading(&r) { return .hold(at: pct) }
+    if i.adapter { r.noAdapterSince = nil }
+    else if unplugUnconfirmed(&r, now: i.now) { return .hold(at: pct) }
     else { r.topUp = false; endPause(&r) }
     if pct <= c.limit || r.topUp || r.calibration != nil { r.returnsToLimitAfterPause = false }
     if r.discharge && pct <= c.limit { r.discharge = false }
@@ -134,10 +134,16 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     return .charge(to: c.limit)
 }
 
-private func firstUnconfirmedNoAdapterReading(_ r: inout Runtime) -> Bool {
-    guard (r.chargingPaused || r.returnsToLimitAfterPause) && !r.noAdapterReadingUnconfirmed else { return false }
-    r.noAdapterReadingUnconfirmed = true
-    return true
+private func unplugUnconfirmed(_ r: inout Runtime, now: Date) -> Bool {
+    guard r.chargingPaused || r.returnsToLimitAfterPause else { return false }
+    let since = r.noAdapterSince ?? now
+    r.noAdapterSince = since
+    return now.timeIntervalSince(since) < unplugConfirmDelay
+}
+
+func unplugConfirmationDue(_ r: Runtime) -> Date? {
+    guard r.chargingPaused || r.returnsToLimitAfterPause, let since = r.noAdapterSince else { return nil }
+    return since.addingTimeInterval(unplugConfirmDelay)
 }
 
 private func calibrationAction(_ phase: CalibrationPhase, _ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action? {
