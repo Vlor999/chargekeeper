@@ -25,7 +25,8 @@ description: "ChargeKeeper project rules: branches, commits, PRs, validation, re
 - Stay inside the requested scope: no refactor, no speculative feature. Simplicity first.
 - Menu bar app: nothing may run while no window is open (no animation, no polling). Measure CPU and memory with the menu closed after a UI change.
   - Single exception, in the root service: it runs `powermetrics` continuously for the CPU, GPU and Neural Engine power history, at the interval the user sets in Settings > Diagnostic (1, 2, 5, 10 or 30 s, default 5 s), or not at all when turned off. Measured with the menu closed on M4 Pro / macOS 27.2: 0.68 % CPU, 5 MB RSS at 5 s; about 3.2 % CPU at 1 s (6 MB). The app still runs nothing while no window is open.
-  - While keep awake is on (menu), the service also holds an IOPM PreventUserIdleSystemSleep assertion (and, with the lid closed option, SleepDisabled). Its end has a one-shot timer, and the battery threshold is checked on power source changes and in the service's 30 s loop.
+  - Exception in the app: a banner notification (heat, limit, calibration, adapter, keep awake on low battery) received with no window open makes one `.status` fetch to build the banner, throttled with `statusChanged` to one per second (`minSecondsBetweenStatusFetches`).
+  - While keep awake is on (menu), the service also holds an IOPM PreventUserIdleSystemSleep assertion (and, with the lid closed option, SleepDisabled). Its end has a one-shot timer, and the battery threshold is checked on every tick (power source changes, the service's 30 s loop, `.status` requests). Ticks run only in full wake (`tickGate`): a check due during sleep or dark wake waits for the full wake.
 
 ## Security
 
