@@ -7,6 +7,7 @@ macOS menu bar app (SwiftUI) + root service (`chargekeeperctl daemon`, registere
 ```sh
 make check   # charging policy self-test
 make         # Release build (Developer ID identity in the keychain)
+"${CHARGEKEEPER_SIM:-$HOME/dev/chargekeeper-sim}"/sim check . --ref HEAD   # simulated hardware scenarios, when the kit is present (.claude/rules/test.md § Simulator)
 ```
 
 ## Rules
@@ -21,7 +22,7 @@ make         # Release build (Developer ID identity in the keychain)
 
 ## Dev workflow
 
-- Checks: `make check` then `make`
+- Checks: `make check`, `make`, then `sim check` when the kit is present (§ Checks)
 - Quality gates: `uv run --script ${CLAUDE_PLUGIN_ROOT}/skills/ub-mode/scripts/quality.py --base origin/dev` (`${CLAUDE_PLUGIN_ROOT}` is the root of the `dev-workflow` plugin and is not set in the shell: substitute the plugin's path; ignores `.swift` files today)
 - Architecture rules: `.claude/rules/swift.md`, `.claude/rules/test.md`
 - Agent rules: `.claude/rules/subagents.md`, `.claude/rules/project.md`
