@@ -81,7 +81,7 @@ func watchSleep() {
         switch SystemPowerMessage(rawValue: msg) {
         case .canSystemSleep: IOAllowPowerChange(rootPort, Int(bitPattern: arg))
         case .systemWillSleep: daemon.pauseChargingBeforeSleep(); IOAllowPowerChange(rootPort, Int(bitPattern: arg))
-        case .systemWillNotSleep: daemon.resumeAfterSleep()
+        case .systemWillNotSleep: daemon.resumeAfterSleep(); tickAndPostChange()
         case .systemHasPoweredOn: daemon.resumeAfterSleep(); tickAndPostChange()
         case nil: break
         }
