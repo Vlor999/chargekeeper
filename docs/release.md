@@ -2,6 +2,8 @@
 
 Push to `main` with a `VERSION` that has no release yet → `release.yml` builds, signs, notarizes, publishes `ChargeKeeper-<version>.dmg` + `appcast.xml`, then updates the Homebrew cask.
 
+The tag `v<version>` is created on the commit the workflow checked out and built (`GITHUB_SHA`), not on the default branch (`dev`). If the tag already exists, GitHub keeps it where it is and ignores the target.
+
 - `CFBundleVersion` is `BUNDLE_VERSION` in the `Makefile`: `1.2.3` → `10203`, because Sparkle compares it to order updates.
 - The service binary is signed with the identifier `com.vlor999.jauge.service` (`--identifier` in `project.yml` and `scripts/package.sh`): launchd identifies the daemon by its signed identifier.
 
@@ -59,8 +61,10 @@ Dependabot bumps the GitHub Actions only. Sparkle is pinned by commit in `projec
 ## Rerun a release
 
 ```sh
-gh workflow run release.yml
+gh workflow run release.yml --ref main
 ```
+
+The release job runs only on `main`. The tag `v<version>` must not exist before a rerun, or the release keeps the old tag: to rebuild a published release, delete it first with `gh release delete v<version> --cleanup-tag`.
 
 ## Check a release
 
