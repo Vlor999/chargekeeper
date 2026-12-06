@@ -26,10 +26,11 @@ Not recorded for the transport. For renames, changing the wire keys was rejected
 
 - Socket path, Darwin notification names and `state.json` keys cannot be renamed without a migration ([0006](0006-keep-legacy-jauge-identifiers.md)).
 - An older service that cannot decode a new command closes the connection, which the app reports as "service not running" (tracked in issue #59).
+  - Amended by [#80](https://github.com/Vlor999/chargekeeper/pull/80) (2026-11-30) and [#102](https://github.com/Vlor999/chargekeeper/pull/102) (2026-12-05): the app tells it apart from a stopped service. A connection closed without a reply is `ClientError.closedWithoutReply`, shown as "ChargeKeeper service did not answer this request: it may be older than the app. Install the latest update, then restart the Mac." in the Dashboard (#80) and on the menu's detail line (#102).
 - Large payloads (power history, health series) are sent only on explicit request, so the periodic status stays small.
 
 ## Sources
 
 - `.claude/rules/project.md` § Security; `README.md` § How it works.
 - PR #12 (optional `Status.ports`), PR #17 (optional fields, Darwin notification for calibration), PR #27 (lenient `Config`), PR #31 (`status(soc:)` compatible both ways), PR #57 (wire keys kept, fixture tests), commit d59d279 (structured history events with English text).
-- Issue #59 (older service reported as stopped).
+- Issue #59 (older service reported as stopped), closed by PR #80; issue #79 (same message in the menu), closed by PR #102.
