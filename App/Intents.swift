@@ -22,6 +22,7 @@ struct GetTemperature: AppIntent {
 
 struct SetChargeLimit: AppIntent {
     static var title: LocalizedStringResource = "Set Charge Limit"
+    // exception: AppIntents metadata extraction rejects anything but a literal here ("expect a compile-time constant literal"), so this repeats chargeLimitPercentRange (https://developer.apple.com/documentation/appintents/intentparameter)
     @Parameter(title: "Limit", inclusiveRange: (20, 100)) var limit: Int
     func perform() async throws -> some IntentResult { _ = try send(.setLimit(limit)); return .result() }
 }

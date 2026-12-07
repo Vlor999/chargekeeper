@@ -53,7 +53,7 @@ make check   # charging policy self-test
 make         # build/Build/Products/Release/ChargeKeeper.app (Developer ID identity required)
 ```
 
-Releases: bump `VERSION`, push to `main`. See [docs/release.md](docs/release.md).
+Releases: bump `VERSION` on `dev`, then merge the `dev → main` PR as a merge commit. See [docs/release.md](docs/release.md).
 
 ## Privacy
 

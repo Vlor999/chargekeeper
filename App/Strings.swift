@@ -2,23 +2,33 @@ import Foundation
 
 let languageKey = "language"
 
-var appLanguage: String {
-    let pref = UserDefaults.standard.string(forKey: languageKey) ?? "system"
-    if pref != "system" { return pref }
-    return Locale.preferredLanguages.first?.hasPrefix("fr") == true ? "fr" : "en"
+enum AppLanguage: String {
+    case system, en, fr
+
+    init(stored: String?) { self = stored.flatMap(AppLanguage.init(rawValue:)) ?? .system }
+
+    func resolved(preferred: String?) -> AppLanguage {
+        guard self == .system else { return self }
+        return preferred?.hasPrefix(AppLanguage.fr.rawValue) == true ? .fr : .en
+    }
+}
+
+var appLanguage: AppLanguage {
+    AppLanguage(stored: UserDefaults.standard.string(forKey: languageKey)).resolved(preferred: Locale.preferredLanguages.first)
 }
 
 func tr(_ en: String, _ args: CVarArg...) -> String { tr(en, args) }
 
 func tr(_ en: String, _ args: [CVarArg]) -> String {
-    let s = appLanguage == "fr" ? (french[en] ?? en) : en
+    let s = appLanguage == .fr ? (french[en] ?? en) : en
     return args.isEmpty ? s : String(format: s, arguments: args)
 }
 
 var appLocale: Locale { uiLocale(language: appLanguage, preferred: Locale.preferredLanguages.first) }
 
-func uiLocale(language: String, preferred: String?) -> Locale {
-    Locale(identifier: preferred.map { $0.hasPrefix(language) ? $0 : language } ?? language)
+func uiLocale(language: AppLanguage, preferred: String?) -> Locale {
+    let code = language.rawValue
+    return Locale(identifier: preferred.map { $0.hasPrefix(code) ? $0 : code } ?? code)
 }
 
 func number(_ v: Double, decimals: Int = 0) -> String {
@@ -82,6 +92,8 @@ let french: [String: String] = [
     "Stopped": "Arrêté",
     "Paused": "En pause",
     "%@ %% reached": "%@ %% atteint",
+    "%@ %% held until unplugged": "%@ %% maintenu jusqu'au débranchement",
+    "Held above the %@ %% limit": "Maintenu au-dessus de la limite de %@ %%",
     "%@ to %@ %%": "%@ jusqu'à %@ %%",
     "Step %d/%d": "Étape %d/%d",
     "Charge to %@ %%": "Charge à %@ %%",
@@ -176,6 +188,7 @@ let french: [String: String] = [
     "Until turned off": "Jusqu'à désactivation",
     "Awake until turned off": "Éveillé jusqu'à désactivation",
     "Awake until %@": "Éveillé jusqu'à %@",
+    "Keep awake off: battery below %@ %%": "« Garder éveillé » désactivé : batterie sous %@ %%",
     "Even with the lid closed": "Même capot fermé",
     "Turn off on battery below": "Désactiver sur batterie sous",
     "Keep awake is turned on from the menu. It prevents idle sleep; the display can still turn off.":
@@ -294,6 +307,8 @@ let french: [String: String] = [
     "macOS charged the battery above %@ %%": "macOS a chargé la batterie au-delà de %@ %%",
     "Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.":
         "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper maintient ce niveau sans décharger. Activez la décharge automatique pour revenir à la limite.",
+    "Battery is above the paused level while plugged in (macOS charged it). Automatic discharge does not apply during a pause, which ends when you unplug.":
+        "La batterie dépasse le niveau mis en pause sur secteur (chargée par macOS). La décharge automatique ne s'applique pas pendant une pause, qui prend fin au débranchement.",
     "Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.":
         "La batterie dépasse la limite sur secteur (chargée par macOS). ChargeKeeper la décharge jusqu'à la limite.",
     "macOS battery settings": "Réglages de batterie de macOS",
@@ -305,6 +320,9 @@ let french: [String: String] = [
     "Notifications": "Notifications",
     "Heat protection paused charging": "Charge suspendue par la protection thermique",
     "Charge limit reached": "Limite de recharge atteinte",
+    "Keep awake turned off": "« Garder éveillé » désactivé",
+    "On battery at %@ %%, below %@ %%.": "Sur batterie à %@ %%, sous %@ %%.",
+    "Keep awake turned off on low battery": "« Garder éveillé » désactivé (batterie faible)",
     "Calibration needs the adapter": "Calibration en attente de l'adaptateur",
     "Calibration paused": "Calibration en pause",
     "Plug in the adapter to continue calibration.": "Branchez l'adaptateur pour continuer la calibration.",

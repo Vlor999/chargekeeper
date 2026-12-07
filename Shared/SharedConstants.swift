@@ -4,7 +4,7 @@ let legacyInstallName = "jauge"
 let socketPath = "/var/run/\(legacyInstallName).sock"
 
 enum DarwinNotification: String, CaseIterable {
-    case calibrationDone, heatProtect, calibrationNeedsAdapter, limitReached
+    case calibrationDone, heatProtect, calibrationNeedsAdapter, limitReached, statusChanged, keepAwakeLowBattery
 
     var name: String { "com.vlor999.\(legacyInstallName).\(rawValue)" }
 }
@@ -23,7 +23,7 @@ let logFullNoticeReserveBytes = 1024
 let groupOrOtherWriteBits: mode_t = 0o022
 let powermetricsPath = "/usr/bin/powermetrics"
 let assumedPowerSampleInterval: TimeInterval = 5
-let appMaxRefreshInterval: TimeInterval = 2
+let minSecondsBetweenStatusFetches: TimeInterval = 1
 let socHistoryRetention: TimeInterval = 5 * 60
 let socStaleAfterIntervals: TimeInterval = 2
 let socIntervalChangeSlack: TimeInterval = 5
@@ -37,6 +37,7 @@ let socketLineTerminator: UInt8 = 0x0a
 let socketReadBufferBytes = 65536
 let heatProtectHysteresis: TimeInterval = 5 * 60
 let calibrationRestDuration: TimeInterval = 60 * 60
+let unplugConfirmDelay: TimeInterval = 10
 let adapterNoticeGap: TimeInterval = 10 * 60
 let adapterReminderAfter: TimeInterval = 60 * 60
 let flowCrestPeriodSeconds = 1.4
@@ -50,6 +51,8 @@ let chargeTaperEndCurrentFraction = 0.095
 let minTimeEstimate: TimeInterval = 60
 let maxTimeEstimate: TimeInterval = 24 * 60 * 60
 let nativeChargeLimitStepPercent = 5
+let nativeChargeLimitPercentRange = 80...100
+let chargeLimitPercentRange = 20...100
 let systemSettingsChargeLimitPercentRange = 50...99
 let healthMaxClockAhead: TimeInterval = secondsPerDay
 let healthSpanDaysBeforeMonths = 60
@@ -63,3 +66,4 @@ let maxPlausibleSoCWatts = 1000.0
 let usbDeviceSymbolsByNameFragment = [(fragment: "iphone", symbol: "iphone"), (fragment: "ipad", symbol: "ipad"), (fragment: "airpods", symbol: "airpods")]
 let genericUSBDeviceSymbol = "cable.connector"
 let secondsPerHour: TimeInterval = 3600
+let systemCapabilityGraphics = 0x02

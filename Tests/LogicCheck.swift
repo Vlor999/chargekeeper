@@ -11,7 +11,7 @@ func at(_ t: TimeInterval) -> Date { Date(timeIntervalSince1970: t) }
 
 func d(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
 
-func useLanguage(_ code: String) { UserDefaults.standard.register(defaults: [languageKey: code]) }
+func useLanguage(_ language: AppLanguage) { UserDefaults.standard.register(defaults: [languageKey: language.rawValue]) }
 
 func withPreferredLanguage(_ preferred: String, _ check: () -> Void) {
     let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
@@ -27,8 +27,8 @@ let pwHistory = [100.0, 200, 300].map { SoCPowerPoint(date: at($0), averagePower
 
 func pastLimitEpisodeStarts(_ a: Action, _ pct: Int, _ st: ChargeState = .pause, settled: Bool = true, serviceInControl: Bool = true, ac: Bool = true,
                             mA: Int? = 900, at s: Double = 0, since: inout Date?) -> Bool {
-    nil != pastLimitEpisode(a, state: st, settled: settled, inControl: serviceInControl, adapter: ac, limit: c.limit, percent: pct, amperage: mA, watts: 0,
-                            since: &since, now: at(s))
+    nil != pastLimitEpisode(PastLimitReading(action: a, state: st, currentReflectsThisMode: settled, serviceInControl: serviceInControl, adapter: ac, limit: c.limit,
+                                             percent: pct, amperageMilliamps: mA, watts: 0), since: &since, now: at(s))
 }
 
 func hp(_ s: String, _ m: Int = 4200, cycles: Int? = 100, calibration: Bool = false) -> HealthSample {
@@ -42,6 +42,39 @@ func aboveLimitHoldsBelowLimitCharges() {
     r = Runtime(); c.limit = 60
     assert(tick(c, &r, 17) == .charge(to: 60) && r.state == .charging)
     assert(tick(c, &r, 60) == .hold(at: 60))
+}
+
+func adapterFollowsExternalConnectedWhileNoDischargeIsForced() {
+    assert(adapterConnected(externalConnected: true, powerContract: false, dischargeForced: false))
+    assert(!adapterConnected(externalConnected: false, powerContract: true, dischargeForced: false))
+}
+
+func forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds() {
+    assert(adapterConnected(externalConnected: false, powerContract: true, dischargeForced: true))
+    var r = Runtime(); r.discharge = true
+    let ac = adapterConnected(externalConnected: false, powerContract: true, dischargeForced: true)
+    assert(tick(c, &r, 90, ac: ac) == .discharge && sleepDisabledWanted(c, .discharge, state: r.state, adapter: ac, keepAwake: false))
+}
+
+func unplugDuringForcedDischargeReadsAsBattery() {
+    assert(!adapterConnected(externalConnected: true, powerContract: false, dischargeForced: true))
+    assert(!adapterConnected(externalConnected: false, powerContract: false, dischargeForced: true))
+}
+
+func unreadablePowerContractFallsBackToExternalConnected() {
+    assert(adapterConnected(externalConnected: true, powerContract: nil, dischargeForced: true))
+    assert(!adapterConnected(externalConnected: false, powerContract: nil, dischargeForced: true))
+}
+
+func powerContractNeedsAnAttachedPortWithPower() {
+    assert(adapterPowerContract([]) == nil)
+    assert(adapterPowerContract([PortControllerReading(attachCount: 5, detachCount: 4, maxPowerMilliwatts: 0)]) == false)
+    assert(adapterPowerContract([PortControllerReading(attachCount: 13, detachCount: 13, maxPowerMilliwatts: 0),
+                                 PortControllerReading(attachCount: 5, detachCount: 4, maxPowerMilliwatts: 139720)]) == true)
+}
+
+func detachedPortWithLingeringPowerHasNoContract() {
+    assert(adapterPowerContract([PortControllerReading(attachCount: 4, detachCount: 4, maxPowerMilliwatts: 139720)]) == false)
 }
 
 func manualDischargeStopsAtLimit() {
@@ -209,23 +242,23 @@ func olderAppsReadHistoryText() {
 }
 
 func historyRendersInFrench() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     assert(localizedHistory(calibrationDoneEntry) == "Calibration terminée : 7100 → 7180\u{00A0}mAh, santé 82,8 → 83,7\u{00A0}%, 278 cycles")
     assert(localizedHistory(HistoryEntry(event: .calibrationPhase, phase: .dischargeTo10)) == "Calibration : décharge jusqu'à 10\u{00A0}%")
 }
 
 func localeFollowsTextLanguageKeepsRegion() {
-    assert(uiLocale(language: "en", preferred: "fr-FR").language.languageCode?.identifier == "en")
-    assert(uiLocale(language: "fr", preferred: "fr-CA").region?.identifier == "CA")
-    assert(uiLocale(language: "en", preferred: nil).identifier == "en")
-    useLanguage("system")
-    assert(appLocale.language.languageCode?.identifier == appLanguage)
+    assert(uiLocale(language: .en, preferred: "fr-FR").language.languageCode?.identifier == "en")
+    assert(uiLocale(language: .fr, preferred: "fr-CA").region?.identifier == "CA")
+    assert(uiLocale(language: .en, preferred: nil).identifier == "en")
+    useLanguage(.system)
+    assert(appLocale.language.languageCode?.identifier == appLanguage.rawValue)
 }
 
 func numbersDatesAndDurationsFollowFrench() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     assert(celsius(31.24) == "31,2 °C" && celsius(nil) == "--" && watts(13.4) == "13,4 W")
     var paris = Calendar(identifier: .gregorian); paris.timeZone = TimeZone(identifier: "Europe/Paris")!
     let oct30 = paris.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 21, minute: 5))!
@@ -235,54 +268,59 @@ func numbersDatesAndDurationsFollowFrench() {
 }
 
 func numberUsesTheLanguageDecimalSeparatorWithoutGrouping() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(number(82.8, decimals: 1) == "82.8" && number(7180) == "7180") }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(number(82.8, decimals: 1) == "82,8" && number(7180) == "7180") }
 }
 
 func celsiusShowsOneDecimalOrDashesWhenUnknown() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(celsius(31.24) == "31.2 °C" && celsius(nil) == "--") }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(celsius(31.24) == "31,2 °C" && celsius(nil) == "--") }
 }
 
 func wattsShowOneDecimal() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(watts(13.3) == "13.3 W") }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(watts(13.3) == "13,3 W") }
 }
 
 func dateTimeShowsAbbreviatedDateAndShortTime() {
-    defer { useLanguage("system") }
+    defer { useLanguage(.system) }
     var local = Calendar(identifier: .gregorian); local.timeZone = .current
     let oct30 = local.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 9, minute: 41))!
-    useLanguage("en")
+    useLanguage(.en)
     withPreferredLanguage("en-US") { assert(dateTime(oct30) == "Oct 30, 2026 at 9:41\u{202F}AM", dateTime(oct30)) }
-    useLanguage("fr")
+    useLanguage(.fr)
     withPreferredLanguage("fr-FR") { assert(dateTime(oct30) == "30 oct. 2026 à 9:41", dateTime(oct30)) }
 }
 
 func approxDurationRoundsToMinutesThenHoursAndMinutes() {
-    defer { useLanguage("system") }
-    useLanguage("en")
+    defer { useLanguage(.system) }
+    useLanguage(.en)
     assert(approxDuration(1500) == "~25 min" && approxDuration(1530) == "~26 min" && approxDuration(20) == "~1 min" && approxDuration(3900) == "~1 h 05 min")
-    useLanguage("fr")
+    useLanguage(.fr)
     assert(approxDuration(1500) == "~25 min" && approxDuration(1530) == "~26 min" && approxDuration(20) == "~1 min" && approxDuration(3900) == "~1 h 05 min")
 }
 
 func menuAndNotificationStringsAreTranslated() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     assert(tr("Plug in the adapter to continue calibration") != "Plug in the adapter to continue calibration")
     assert(tr("Calibration paused") == "Calibration en pause" && tr("Calibration needs the adapter") == "Calibration en attente de l'adaptateur")
     assert(tr("%@ min left", "35") == "encore 35 min" && tr("Step %d/%d", 2, 5) == "Étape 2/5")
     assert(tr("Before: %@", "4210 mAh") == "Avant : 4210 mAh" && tr("%@ %% reached", "80") == "80 % atteint")
+    assert(tr("%@ %% held until unplugged", "83") == "83 % maintenu jusqu'au débranchement")
+    assert(tr("Keep awake off: battery below %@ %%", "20") == "« Garder éveillé » désactivé : batterie sous 20 %")
+    assert(tr("Keep awake turned off") == "« Garder éveillé » désactivé")
+    assert(tr("On battery at %@ %%, below %@ %%.", "13", "20") == "Sur batterie à 13 %, sous 20 %.")
+    assert(tr("Keep awake turned off on low battery") == "« Garder éveillé » désactivé (batterie faible)")
     assert(localizedHistory(HistoryEntry(event: .chargedPastLimit, percent: 85)) == "macOS a chargé la batterie au-delà de 85\u{00A0}%")
     assert(localizedHistory(HistoryEntry(event: .chargedPastLimit)) == "macOS a chargé la batterie au-delà de la limite")
     assert(tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.")
@@ -465,8 +503,8 @@ func pastLimitEpisodeStartsOnceAndEndsWhenLevelIsBack() {
 
 func pastLimitEpisodeReportsHeldLevel() {
     var since: Date? = nil
-    assert(pastLimitEpisode(.hold(at: 90), state: .pause, settled: true, inControl: true, adapter: true, limit: 80, percent: 95, amperage: 900,
-                            watts: 0, since: &since, now: Date()) == 90)
+    assert(pastLimitEpisode(PastLimitReading(action: .hold(at: 90), state: .pause, currentReflectsThisMode: true, serviceInControl: true, adapter: true, limit: 80,
+                                             percent: 95, amperageMilliamps: 900, watts: 0), since: &since, now: Date()) == 90)
 }
 
 func unplugEndsPastLimitEpisode() {
@@ -482,11 +520,11 @@ func modesThatChargeOnPurposeAreNotPastLimitEpisodes() {
 
 func pastLimitEpisodeWhileDrainingUsesWattsWhenNoAmperage() {
     var since: Date? = nil
-    assert(80 == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: 10,
-                                  since: &since, now: Date()))
+    assert(80 == pastLimitEpisode(PastLimitReading(action: .discharge, state: .discharging, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                   limit: 80, percent: 90, amperageMilliamps: nil, watts: 10), since: &since, now: Date()))
     since = nil
-    assert(nil == pastLimitEpisode(.discharge, state: .discharging, settled: true, inControl: true, adapter: true, limit: 80, percent: 90, amperage: nil, watts: -10,
-                                   since: &since, now: Date()))
+    assert(nil == pastLimitEpisode(PastLimitReading(action: .discharge, state: .discharging, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                    limit: 80, percent: 90, amperageMilliamps: nil, watts: -10), since: &since, now: Date()))
 }
 
 func failedOwnActionIsNotBlamedOnMacOS() {
@@ -504,10 +542,10 @@ func noPastLimitEpisodeOnTheTickThatChangesMode() {
     let pa = tick(pc, &pr, 78)
     assert(pa == .discharge && pr.state == .discharging)
     let amperageReadBeforeNewActionMA = 2000
-    assert(nil == pastLimitEpisode(pa, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78,
-                                   amperage: amperageReadBeforeNewActionMA, watts: 0, since: &since, now: Date()))
-    assert(nil == pastLimitEpisode(pa, state: pr.state, settled: true, inControl: true, adapter: true, limit: 70, percent: 78, amperage: -2000, watts: 0,
-                                   since: &since, now: Date()), "discharge has taken over on the next tick")
+    assert(nil == pastLimitEpisode(PastLimitReading(action: pa, state: pr.state, currentReflectsThisMode: false, serviceInControl: true, adapter: true, limit: 70,
+                                                    percent: 78, amperageMilliamps: amperageReadBeforeNewActionMA, watts: 0), since: &since, now: Date()))
+    assert(nil == pastLimitEpisode(PastLimitReading(action: pa, state: pr.state, currentReflectsThisMode: true, serviceInControl: true, adapter: true, limit: 70,
+                                                    percent: 78, amperageMilliamps: -2000, watts: 0), since: &since, now: Date()), "discharge has taken over on the next tick")
     assert(since == nil)
 }
 
@@ -518,8 +556,8 @@ func noPastLimitEpisodeOnModeChangeViaDischargeTo() {
     _ = tick(pc, &pr, 78)
     pc.limit = 70; pr.discharge = true
     assert(tick(pc, &pr, 78) == .discharge)
-    assert(nil == pastLimitEpisode(.discharge, state: pr.state, settled: false, inControl: true, adapter: true, limit: 70, percent: 78, amperage: 2000, watts: 0,
-                                   since: &since, now: Date()))
+    assert(nil == pastLimitEpisode(PastLimitReading(action: .discharge, state: pr.state, currentReflectsThisMode: false, serviceInControl: true, adapter: true,
+                                                    limit: 70, percent: 78, amperageMilliamps: 2000, watts: 0), since: &since, now: Date()))
 }
 
 func systemSettingsChargeLimitCountsOnlyWhenEnabledIn50to99() {
@@ -620,10 +658,6 @@ func intervalChangeRestartGapDoesNotSplit() {
 
 func realGapAfterIntervalChangeStillSplits() {
     assert(powerSegments(powerPoints([(0, 30), (30, 30), (60, 30), (61.5, 1), (62.5, 1), (63.5, 1), (66, 1)])) == [0, 0, 0, 0, 0, 0, 1])
-}
-
-func appRefreshFollowsShortPowerIntervalElsePollInterval() {
-    assert(PowerInterval.allCases.map(appRefreshInterval) == [appMaxRefreshInterval, 1, 2, 2, 2, 2])
 }
 
 func powermetricsArgumentsFixedExceptIntervalMs() {
@@ -842,6 +876,58 @@ func healthStatus() -> Status {
            history: [], battery: nil, lastCalibration: nil, systemSettingsChargeLimit: nil)
 }
 
+func statusChangeIgnoresOnlyTheSnapshotReadTime() {
+    var read = healthStatus()
+    read.battery = BatterySnapshot(date: Date(timeIntervalSince1970: 0), percent: 80)
+    var reread = read
+    reread.battery?.date = Date(timeIntervalSince1970: 30)
+    assert(statusChanged(from: nil, to: read))
+    assert(!statusChanged(from: read, to: reread))
+    var charged = reread
+    charged.percent = 81
+    assert(statusChanged(from: read, to: charged))
+    var loaded = reread
+    loaded.systemWatts = 12.5
+    assert(statusChanged(from: read, to: loaded))
+}
+
+func statusFetchRunsNowAfterTheGapElseWaitsForTheRest() {
+    let last = Date(timeIntervalSince1970: 100)
+    assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(minSecondsBetweenStatusFetches)) == 0)
+    assert(statusFetchDelay(lastFetch: .distantPast, now: last) == 0)
+    assert(statusFetchDelay(lastFetch: last, now: last.addingTimeInterval(0.25)) == minSecondsBetweenStatusFetches - 0.25)
+}
+
+func statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack() {
+    let now = Date(timeIntervalSince1970: 100)
+    assert(statusFetchDelay(lastFetch: now.addingTimeInterval(3600), now: now) == minSecondsBetweenStatusFetches)
+}
+
+func bannerQueueShowsEachWaitingKindOnceThenEmpties() {
+    var queue = BannerQueue<String>()
+    queue.add("heat")
+    queue.add("limit")
+    queue.add("heat")
+    assert(queue.takeAll() == ["heat", "limit"])
+    assert(queue.takeAll().isEmpty)
+}
+
+func windowCloseKeepsThePendingFetchOnlyWhileBannersWait() {
+    var queue = BannerQueue<String>()
+    assert(!queue.keepsPendingFetchOnWindowClose)
+    queue.add("adapter")
+    assert(queue.keepsPendingFetchOnWindowClose)
+    _ = queue.takeAll()
+    assert(!queue.keepsPendingFetchOnWindowClose)
+}
+
+func statusFetchFollowsOpenWindowsElseOnlyWaitingBanners() {
+    assert(statusFetch(windowOpen: true, bannerWaiting: false) == .withPowerHistory)
+    assert(statusFetch(windowOpen: true, bannerWaiting: true) == .withPowerHistory)
+    assert(statusFetch(windowOpen: false, bannerWaiting: true) == .plain)
+    assert(statusFetch(windowOpen: false, bannerWaiting: false) == nil)
+}
+
 func healthHistoryRidesOnlyInItsReply() {
     var wire = healthStatus()
     assert(!String(decoding: try! JSONEncoder().encode(wire), as: UTF8.self).contains("healthHistory"))
@@ -879,8 +965,8 @@ func healthSpanPicksDaysMonthsOrYears() {
 }
 
 func healthChartStringsAreTranslated() {
-    useLanguage("fr")
-    defer { useLanguage("system") }
+    useLanguage(.fr)
+    defer { useLanguage(.system) }
     for k in ["3 months", "1 year", "All", "Health over time", "Not enough data yet: one point is recorded per day.", "Period",
               "%d days", "1 day", "%d months", "%d years", "%@ points in %@", "no new cycle", "+1 cycle", "+%d cycles",
               "Health history unavailable: the ChargeKeeper service did not answer (restart it after an update)."] { assert(tr(k) != k, k) }
@@ -892,6 +978,10 @@ func settingsSearchIgnoresAccentsCaseAndRequiresAllWords() {
     assert(ids("login") == [SettingsRowID.openAtLogin] && ids("connexion") == [.openAtLogin])
     assert(ids("REVEIL") == [.catchUp] && ids("réveil") == ids("reveil"))
     assert(ids("niveau veille") == [.sleepFreeze] && ids("login quit").isEmpty && ids("  ").isEmpty)
+}
+
+func notificationsAreFoundByTheKeepAwakeBannerKeywords() {
+    for q in ["keep awake banner", "batterie bannière", "éveillé alerte", "battery alert"] { assert(searchSettings(q).map(\.id).contains(.notifications), q) }
 }
 
 func settingsIndexIdsAreUnique() {
@@ -948,21 +1038,48 @@ func configWithoutLogSettingsDecodesDefaults() {
 let awakeNow = d("2026-11-20T14:30:00Z")
 
 func keepAwakeEndIsAbsoluteOrNever() {
-    assert(keepAwakeEnd(.m30, now: awakeNow) == d("2026-11-20T15:00:00Z") && keepAwakeEnd(.h4, now: awakeNow) == d("2026-11-20T18:30:00Z"))
-    assert(keepAwakeEnd(.untilOff, now: awakeNow) == .distantFuture)
+    assert(keepAwakeEnd(.m30, now: awakeNow) == .until(d("2026-11-20T15:00:00Z")) && keepAwakeEnd(.h4, now: awakeNow) == .until(d("2026-11-20T18:30:00Z")))
+    assert(keepAwakeEnd(.untilOff, now: awakeNow) == .untilTurnedOff)
 }
 
 func keepAwakeExpiresAtItsEnd() {
-    let awakeEnd = keepAwakeEnd(.h1, now: awakeNow)
-    assert(keepAwakeUntil(awakeEnd, now: awakeEnd.addingTimeInterval(-1), adapter: true, percent: 50, minBattery: 20) == awakeEnd)
-    assert(keepAwakeUntil(awakeEnd, now: awakeEnd, adapter: true, percent: 50, minBattery: 20) == nil, "a restart after the end finds it expired")
-    assert(keepAwakeUntil(nil, now: awakeNow, adapter: true, percent: 50, minBattery: 20) == nil)
+    let awakeEnd = d("2026-11-20T15:30:00Z")
+    assert(keepAwakeUntil(.until(awakeEnd), now: awakeEnd.addingTimeInterval(-1), adapter: true, percent: 50, minBattery: 20) == .until(awakeEnd))
+    assert(keepAwakeUntil(.until(awakeEnd), now: awakeEnd, adapter: true, percent: 50, minBattery: 20) == .off, "a restart after the end finds it expired")
+    assert(keepAwakeUntil(.off, now: awakeNow, adapter: true, percent: 50, minBattery: 20) == .off)
 }
 
 func keepAwakeStopsOnBatteryBelowThreshold() {
-    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: false, percent: 20, minBattery: 20) == .distantFuture)
-    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: false, percent: 19, minBattery: 20) == nil)
-    assert(keepAwakeUntil(.distantFuture, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .distantFuture)
+    assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: false, percent: 20, minBattery: 20) == .untilTurnedOff)
+    assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: false, percent: 19, minBattery: 20) == .off)
+    assert(keepAwakeUntil(.untilTurnedOff, now: awakeNow, adapter: true, percent: 5, minBattery: 20) == .untilTurnedOff)
+}
+
+func lowBatteryStatus(percent: Int = 13, adapter: Bool = false, keepAwake: KeepAwake = .off, history: [HistoryEvent] = [.keepAwakeLowBattery],
+                      minBattery: Int = keepAwakeMinBatteryPercentDefault) -> Status {
+    var s = healthStatus()
+    s.config.keepAwakeMinBattery = minBattery
+    (s.percent, s.adapter, s.runtime.keepAwake) = (percent, adapter, keepAwake)
+    s.history = history.map { HistoryEntry(event: $0) }
+    return s
+}
+
+func keepAwakeOffBelowBatteryNamesTheThresholdWhileTheReasonHolds() {
+    assert(lowBatteryStatus().keepAwakeOffBelowBattery == 20)
+    assert(lowBatteryStatus(percent: 19, history: [.limitChanged, .keepAwakeLowBattery, .keepAwakeTimeUp]).keepAwakeOffBelowBattery == 20)
+    assert(lowBatteryStatus(percent: 25, minBattery: 30).keepAwakeOffBelowBattery == 30)
+}
+
+func keepAwakeOffBelowBatteryEndsWithTheReason() {
+    assert(lowBatteryStatus(adapter: true).keepAwakeOffBelowBattery == nil, "adapter plugged in")
+    assert(lowBatteryStatus(percent: 20).keepAwakeOffBelowBattery == nil, "battery back at the threshold")
+    assert(lowBatteryStatus(keepAwake: .untilTurnedOff).keepAwakeOffBelowBattery == nil, "keep awake on")
+}
+
+func keepAwakeOffBelowBatteryOnlyAfterALowBatteryEnding() {
+    assert(lowBatteryStatus(history: []).keepAwakeOffBelowBattery == nil, "never turned off for the battery")
+    assert(lowBatteryStatus(history: [.keepAwakeTimeUp, .keepAwakeLowBattery]).keepAwakeOffBelowBattery == nil, "a later ending had another reason")
+    assert(lowBatteryStatus(history: [.keepAwakeFailed, .keepAwakeLowBattery]).keepAwakeOffBelowBattery == nil)
 }
 
 func lidClosedKeepAwakeAddsSleepDisabledReason() {
@@ -989,15 +1106,37 @@ func keepAwakeBatteryThresholdIsClamped() {
 }
 
 func keepAwakeSurvivesUpdateRestartOnly() {
-    assert(keepAwakeAtStart(.distantFuture, updateRestart: true) == .distantFuture)
-    assert(keepAwakeAtStart(.distantFuture, updateRestart: false) == nil && keepAwakeAtStart(nil, updateRestart: true) == nil)
+    assert(keepAwakeAtStart(.untilTurnedOff, updateRestart: true) == .untilTurnedOff && keepAwakeAtStart(.until(awakeNow), updateRestart: true) == .until(awakeNow))
+    assert(keepAwakeAtStart(.untilTurnedOff, updateRestart: false) == .off && keepAwakeAtStart(.until(awakeNow), updateRestart: false) == .off)
+    assert(keepAwakeAtStart(.off, updateRestart: true) == .off)
 }
 
 func keepAwakeOffAndForeverSurviveEncoding() {
     if case .keepAwake(nil)? = try? JSONDecoder().decode(Command.self, from: JSONEncoder().encode(Command.stopKeepAwake)) {} else { assert(false) }
-    var awakeRuntime = Runtime(); awakeRuntime.keepAwakeUntil = .distantFuture
-    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(awakeRuntime)) == awakeRuntime)
-    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(Runtime())).keepAwakeUntil == nil)
+    for keepAwake in [KeepAwake.off, .until(awakeNow), .untilTurnedOff] {
+        var awakeRuntime = Runtime(); awakeRuntime.keepAwake = keepAwake
+        assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(awakeRuntime)).keepAwake == keepAwake)
+    }
+}
+
+func runtimeWithKeepAwake(saved keepAwakeUntil: Any?) -> Runtime {
+    var saved = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Runtime())) as! [String: Any]
+    saved["keepAwakeUntil"] = keepAwakeUntil
+    return try! JSONDecoder().decode(Runtime.self, from: JSONSerialization.data(withJSONObject: saved))
+}
+
+func savedKeepAwakeUntilDecodesToTheThreeStates() {
+    assert(runtimeWithKeepAwake(saved: Date.distantFuture.timeIntervalSinceReferenceDate).keepAwake == .untilTurnedOff)
+    assert(runtimeWithKeepAwake(saved: awakeNow.timeIntervalSinceReferenceDate).keepAwake == .until(awakeNow))
+    assert(runtimeWithKeepAwake(saved: nil).keepAwake == .off && runtimeWithKeepAwake(saved: NSNull()).keepAwake == .off)
+}
+
+func keepAwakeKeepsItsWireField() {
+    var runtime = Runtime(); runtime.keepAwake = .untilTurnedOff
+    let saved = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(runtime)) as! [String: Any]
+    assert(saved["keepAwakeUntil"] as? Double == Date.distantFuture.timeIntervalSinceReferenceDate)
+    runtime.keepAwake = .until(awakeNow)
+    assert(wireKeys(runtime).contains("keepAwakeUntil") && !wireKeys(Runtime()).contains("keepAwakeUntil"))
 }
 
 func strayDisableSleepIsWarned() {
@@ -1117,7 +1256,8 @@ func keepAwakeEndedFromOlderServiceSplitsOnBatteryLevel() {
 func legacyInstallNamesUnchanged() {
     assert(socketPath == "/var/run/jauge.sock" && logDir == "/Library/Application Support/Jauge/Logs")
     assert(DarwinNotification.allCases.map(\.name) == ["com.vlor999.jauge.calibrationDone", "com.vlor999.jauge.heatProtect",
-                                                        "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached"])
+                                                        "com.vlor999.jauge.calibrationNeedsAdapter", "com.vlor999.jauge.limitReached",
+                                                        "com.vlor999.jauge.statusChanged", "com.vlor999.jauge.keepAwakeLowBattery"])
 }
 
 func taskMergeKeepsNewestLastRunPerTask() {
@@ -1258,11 +1398,425 @@ func flowCrestStartsBeforeTheSourceAndWrapsEachPeriod() {
     assert(abs(midCycle.centerX - 192) < 1e-9 && midCycle.halfWidth == 50)
 }
 
+func savedLanguageReadsBackAsTheSameLanguage() {
+    defer { useLanguage(.system) }
+    for (saved, language) in [("fr", AppLanguage.fr), ("en", .en), ("system", .system)] {
+        UserDefaults.standard.register(defaults: [languageKey: saved])
+        assert(AppLanguage(stored: UserDefaults.standard.string(forKey: languageKey)) == language, saved)
+    }
+    UserDefaults.standard.register(defaults: [languageKey: "fr"])
+    withPreferredLanguage("en-US") { assert(appLanguage == .fr) }
+}
+
+func unknownOrMissingSavedLanguageReadsAsSystem() {
+    assert(AppLanguage(stored: "de") == .system && AppLanguage(stored: "") == .system && AppLanguage(stored: nil) == .system)
+}
+
+func systemLanguageFollowsThePreferredLanguage() {
+    assert(AppLanguage.system.resolved(preferred: "fr-CA") == .fr && AppLanguage.system.resolved(preferred: "en-GB") == .en)
+    assert(AppLanguage.system.resolved(preferred: "de-DE") == .en && AppLanguage.system.resolved(preferred: nil) == .en)
+    assert(AppLanguage.fr.resolved(preferred: "en-US") == .fr && AppLanguage.en.resolved(preferred: "fr-FR") == .en)
+}
+
+func usbEntry(_ name: String?, port: Int?, behindHub: Bool = true, kind: USBDeviceKind = .other, milliamps: Int = 0) -> USBDeviceInRegistry {
+    USBDeviceInRegistry(device: USBDevice(kind: kind, productName: name, powerSinkMilliamps: milliamps), macUSBCPort: port, behindHub: behindHub)
+}
+
+func deviceOnAMacPortIsNamedAfterThatPort() {
+    assert(usbDeviceNamesByMacPort([usbEntry("iPhone", port: 2, behindHub: false, milliamps: 500)]) == [2: "iPhone"])
+    assert(usbDeviceNamesByMacPort([usbEntry("Keyboard", port: 1, behindHub: false)]) == [1: "Keyboard"])
+}
+
+func hubsAndDevicesOutsideAMacPortNameNoPort() {
+    let hub = usbEntry("USB2.0 Hub", port: 1, behindHub: false, kind: .hub, milliamps: 100)
+    let internalDevice = usbEntry("Keyboard", port: nil, behindHub: false, milliamps: 100)
+    assert(usbDeviceNamesByMacPort([hub, internalDevice]).isEmpty)
+}
+
+func deviceWithTheLargestPowerSinkNamesAPortSharedBehindAHub() {
+    let devices = [usbEntry("Keyboard", port: 2, milliamps: 100), usbEntry("iPhone", port: 2, milliamps: 1500), usbEntry(nil, port: 2, milliamps: 2000)]
+    assert(usbDeviceNamesByMacPort(devices) == [2: "iPhone"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [2: "iPhone"])
+}
+
+func equalPowerSinksNameThePortAfterTheFirstNameInAnyOrder() {
+    let devices = [usbEntry("Mouse", port: 2, milliamps: 100), usbEntry("Keyboard", port: 2, milliamps: 100)]
+    assert(usbDeviceNamesByMacPort(devices) == [2: "Keyboard"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [2: "Keyboard"])
+}
+
+func devicesBehindAHubWithNoPowerSinkNameNoPort() {
+    let dock = [usbEntry("USB 10/100/1G LAN", port: 1), usbEntry("Card Reader", port: 1), usbEntry("Billboard Device", port: 1)]
+    assert(usbDeviceNamesByMacPort(dock).isEmpty)
+}
+
+func billboardBehindAHubNeverNamesThePort() {
+    assert(usbDeviceNamesByMacPort([usbEntry("Billboard Device", port: 1, kind: .billboard, milliamps: 100)]).isEmpty)
+}
+
+func phoneDrawingPowerNamesADockOverItsZeroMilliampDevices() {
+    let dock = [usbEntry("USB 10/100/1G LAN", port: 3), usbEntry("Audio", port: 3), usbEntry("iPhone", port: 3, milliamps: 500)]
+    assert(usbDeviceNamesByMacPort(dock) == [3: "iPhone"])
+}
+
+func directDeviceNamesItsPortOverDevicesBehindAHub() {
+    let devices = [usbEntry("Keyboard", port: 1, behindHub: false), usbEntry("iPhone", port: 1, milliamps: 500)]
+    assert(usbDeviceNamesByMacPort(devices) == [1: "Keyboard"])
+    assert(usbDeviceNamesByMacPort(devices.reversed()) == [1: "Keyboard"])
+    let direct = [usbEntry("Mouse", port: 2, behindHub: false, milliamps: 500), usbEntry("Drive", port: 2, behindHub: false, milliamps: 100)]
+    assert(usbDeviceNamesByMacPort(direct) == [2: "Drive"])
+    assert(usbDeviceNamesByMacPort(direct.reversed()) == [2: "Drive"])
+}
+
+func ticksRunOnlyInFullWakeAndHoldsFailSafe() {
+    let fullWake = 15, darkWake = 9
+    assert(tickGate(systemCapabilities: fullWake, willSleepPending: false) == .run)
+    assert(tickGate(systemCapabilities: fullWake, willSleepPending: true) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: darkWake, willSleepPending: false) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: darkWake, willSleepPending: true) == .holdWithDischargeOff)
+    assert(tickGate(systemCapabilities: nil, willSleepPending: false) == .holdReleasingSleepHolds)
+    assert(tickGate(systemCapabilities: nil, willSleepPending: true) == .holdReleasingSleepHolds)
+}
+
+func pauseHoldsTheCurrentLevelWithoutChangingTheLimit() {
+    var c = Config(); c.limit = 80; c.drainAboveLimitOnAdapter = true
+    var r = Runtime()
+    _ = tick(c, &r, 83)
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83) && r.state == .pause && r.chargingPaused && c.limit == 80)
+    r = Runtime()
+    assert(tick(c, &r, 60) == .charge(to: 80))
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60) && tick(c, &r, 60) == .hold(at: 60) && c.limit == 80)
+}
+
+func aSingleNoAdapterReadingKeepsThePauseWithoutDischarge() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+    assert(tick(c, &r, 61, ac: false) == .hold(at: 61) && r.chargingPaused && r.state == .pause)
+    assert(tick(c, &r, 61) == .hold(at: 60) && r.chargingPaused)
+    assert(tick(c, &r, 61, ac: false) == .hold(at: 61) && r.chargingPaused)
+}
+
+func noAdapterReadingsEndThePauseOnlyOnceTheConfirmDelayHasPassed() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60, at: 100) == .hold(at: 60))
+    assert(tick(c, &r, 60, ac: false, at: 101) == .hold(at: 60))
+    assert(tick(c, &r, 60, ac: false, at: 101 + unplugConfirmDelay - 1) == .hold(at: 60) && r.chargingPaused)
+    assert(tick(c, &r, 60, ac: false, at: 101 + unplugConfirmDelay) == .charge(to: 80) && !r.chargingPaused && r.state == .discharging)
+}
+
+func anAdapterReadingRestartsTheUnplugConfirmDelay() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100)
+    _ = tick(c, &r, 60, ac: false, at: 101)
+    _ = tick(c, &r, 60, at: 105)
+    assert(tick(c, &r, 60, ac: false, at: 101 + unplugConfirmDelay) == .hold(at: 60) && r.chargingPaused)
+    assert(unplugConfirmationDue(r) == at(101 + 2 * unplugConfirmDelay))
+}
+
+func aSingleNoAdapterReadingKeepsTheReturnToLimit() {
+    var c = Config(); c.limit = 70
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 85); _ = tick(c, &r, 85, ac: false); _ = tick(c, &r, 85, ac: false, at: unplugConfirmDelay)
+    assert(tick(c, &r, 85, at: 100) == .hold(at: 85) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 86, ac: false, at: 101) == .hold(at: 86) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 86, at: 102) == .hold(at: 85))
+}
+
+func unplugConfirmationIsDueOnlyWhileAPauseWaitsForIt() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    _ = tick(c, &r, 60, ac: false, at: 100)
+    assert(unplugConfirmationDue(r) == nil)
+    r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100)
+    assert(unplugConfirmationDue(r) == nil)
+    _ = tick(c, &r, 60, ac: false, at: 101)
+    assert(unplugConfirmationDue(r) == at(101 + unplugConfirmDelay))
+}
+
+func anUnplugStillAbsentBeforeSleepEndsThePause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
+    settleUnplugBeforeSleep(&r, powerContract: false)
+    assert(!r.chargingPaused && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 62, at: 5000) == .charge(to: 80))
+}
+
+func anAdapterReadBeforeSleepClearsAStaleUnplugReading() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
+    settleUnplugBeforeSleep(&r, powerContract: true)
+    assert(r.chargingPaused && unplugConfirmationDue(r) == nil)
+    assert(tick(c, &r, 60, ac: false, at: 5000) == .hold(at: 60) && r.chargingPaused)
+}
+
+func sleepWithoutAPendingUnplugLeavesThePause() {
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    let before = r
+    settleUnplugBeforeSleep(&r, powerContract: false)
+    assert(r == before)
+}
+
+func withoutAPowerContractAPendingUnplugWaitsForWake() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 100); _ = tick(c, &r, 60, ac: false, at: 101)
+    let before = r
+    settleUnplugBeforeSleep(&r, powerContract: nil)
+    assert(r == before && unplugConfirmationDue(r) == at(101 + unplugConfirmDelay))
+}
+
+func aClockSetBackRestartsTheUnplugConfirmDelay() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 60, at: 1000); _ = tick(c, &r, 60, ac: false, at: 1000)
+    assert(tick(c, &r, 60, ac: false, at: 500) == .hold(at: 60) && unplugConfirmationDue(r) == at(500 + unplugConfirmDelay))
+    assert(tick(c, &r, 60, ac: false, at: 500 + unplugConfirmDelay - 1) == .hold(at: 60) && r.chargingPaused)
+    assert(tick(c, &r, 60, ac: false, at: 500 + unplugConfirmDelay) == .charge(to: 80) && !r.chargingPaused)
+}
+
+func pauseEndsWhenTheAdapterIsPluggedInAgain() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+    _ = tick(c, &r, 59, ac: false)
+    assert(tick(c, &r, 59, ac: false, at: unplugConfirmDelay) == .charge(to: 80) && !r.chargingPaused)
+    assert(tick(c, &r, 59) == .charge(to: 80) && r.state == .charging)
+}
+
+func pauseOnBatteryChangesNothing() {
+    var r = Runtime(); r.discharge = true
+    let before = r
+    pauseCharging(&r, adapter: false)
+    assert(r == before)
+}
+
+func manualDischargeOverridesAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 85) == .hold(at: 85))
+    r.discharge = true
+    assert(tick(c, &r, 85) == .discharge && tick(c, &r, 80) == .hold(at: 80) && r.chargingPaused)
+}
+
+func pauseDuringManualDischargeStopsTheDischarge() {
+    var c = Config(); c.limit = 80
+    var r = Runtime(); r.discharge = true
+    assert(tick(c, &r, 90) == .discharge)
+    pauseCharging(&r, adapter: true)
+    assert(!r.discharge && tick(c, &r, 90) == .hold(at: 90) && r.state == .pause)
+}
+
+func pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    assert(tick(c, &r, 80) == .hold(at: 80))
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 84) == .hold(at: 84))
+}
+
+func replugAfterAPauseHoldsTheSavedLimit() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83))
+    _ = tick(c, &r, 83, ac: false)
+    assert(tick(c, &r, 83, ac: false, at: unplugConfirmDelay) == .charge(to: 80))
+    assert(tick(c, &r, 83) == .hold(at: 80) && tick(c, &r, 81) == .hold(at: 80) && r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 80) == .hold(at: 80) && !r.returnsToLimitAfterPause)
+}
+
+func replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel() {
+    var c = Config(); c.limit = 70
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 75) == .hold(at: 75))
+    _ = tick(c, &r, 75, ac: false)
+    assert(tick(c, &r, 75, ac: false, at: unplugConfirmDelay) == .charge(to: 70))
+    assert(tick(c, &r, 74) == .hold(at: 74) && tick(c, &r, 75) == .hold(at: 74) && tick(c, &r, 73) == .hold(at: 74) && r.returnsToLimitAfterPause)
+    _ = tick(c, &r, 69, ac: false)
+    assert(tick(c, &r, 69, ac: false, at: unplugConfirmDelay) == .charge(to: 70) && !r.returnsToLimitAfterPause)
+    assert(tick(c, &r, 69) == .charge(to: 70))
+}
+
+func replugAboveTheLimitWithoutAPauseStillHoldsThatLevel() {
+    var c = Config(); c.limit = 80
+    var r = Runtime(); r.topUp = true
+    assert(tick(c, &r, 95) == .charge(to: 100))
+    assert(tick(c, &r, 95, ac: false) == .charge(to: 80))
+    assert(tick(c, &r, 95) == .hold(at: 95))
+}
+
+func limitChangeEndsThePauseAndAppliesTheNewLimit() {
+    var c = Config(); c.limit = 80
+    var changed = c; changed.limit = 75
+    assert(pauseEnds(on: .setLimit(75), limit: 80) && pauseEnds(on: .dischargeTo(70), limit: 80) && pauseEnds(on: .setConfig(changed), limit: 80))
+    assert(!pauseEnds(on: .setLimit(80), limit: 80) && !pauseEnds(on: .setConfig(c), limit: 80) && !pauseEnds(on: .pause, limit: 80))
+    var belowRange = c; belowRange.limit = 10
+    assert(!pauseEnds(on: .setLimit(10), limit: 20) && !pauseEnds(on: .setLimit(120), limit: 100) && !pauseEnds(on: .setConfig(belowRange), limit: 20))
+    assert(pauseEnds(on: .topUp(true), limit: 80) && pauseEnds(on: .calibrate(true), limit: 80))
+    assert(!pauseEnds(on: .topUp(false), limit: 80) && !pauseEnds(on: .calibrate(false), limit: 80))
+    var unpaused = Runtime()
+    _ = tick(c, &unpaused, 83)
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 83) == .hold(at: 83))
+    resumeFromPause(&r)
+    assert(tick(changed, &r, 83) == tick(changed, &unpaused, 83) && !r.chargingPaused && !r.returnsToLimitAfterPause)
+    r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(tick(c, &r, 60) == .hold(at: 60))
+    resumeFromPause(&r); c.limit = 90
+    assert(tick(c, &r, 60) == .charge(to: 90))
+}
+
+func resumeKeepsTheHoldLevelWhenNotPaused() {
+    var r = Runtime(); r.holdLevel = 83
+    resumeFromPause(&r)
+    assert(r.holdLevel == 83)
+}
+
+func macOSChargePastTheLimitIsDetectedAfterAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
+    let a = tick(c, &r, 95)
+    var since: Date?
+    assert(r.returnsToLimitAfterPause && pastLimitEpisode(PastLimitReading(action: a, state: r.state, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                                            limit: c.limit, percent: 95, amperageMilliamps: 900, watts: 0), since: &since, now: at(0)) == 80)
+}
+
+func limitChangeEndsTheReturnToLimitAfterAPause() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
+    assert(tick(c, &r, 83) == .hold(at: 80))
+    resumeFromPause(&r); c.limit = 82
+    assert(!r.returnsToLimitAfterPause && r.holdLevel == nil && tick(c, &r, 83) == .hold(at: 83))
+}
+
+func pauseSurvivesUpdateRestartOnly() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(pauseAtStart(r, updateRestart: true).chargingPaused && !pauseAtStart(r, updateRestart: false).chargingPaused)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
+    assert(pauseAtStart(r, updateRestart: true).returnsToLimitAfterPause && !pauseAtStart(r, updateRestart: false).returnsToLimitAfterPause)
+}
+
+func pauseDuringCalibrationOrTopUpChangesNothing() {
+    var calibrating = Runtime(); calibrating.calibration = .chargeFull
+    var toppingUp = Runtime(); toppingUp.topUp = true
+    for before in [calibrating, toppingUp] {
+        var r = before
+        pauseCharging(&r, adapter: true)
+        assert(r == before && !pauseAllowed(before, adapter: true))
+    }
+    assert(pauseAllowed(Runtime(), adapter: true) && !pauseAllowed(Runtime(), adapter: false))
+}
+
+func topUpOrCalibrationClearsTheReturnToLimit() {
+    var c = Config(); c.limit = 80
+    for start in [{ (r: inout Runtime) in r.topUp = true }, { (r: inout Runtime) in r.calibration = .chargeFull }] {
+        var r = Runtime()
+        pauseCharging(&r, adapter: true)
+        _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
+        assert(tick(c, &r, 83) == .hold(at: 80))
+        start(&r)
+        _ = tick(c, &r, 83)
+        assert(!r.returnsToLimitAfterPause)
+    }
+}
+
+func pauseEndedSurvivesTheStateFileUntilCleared() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
+    assert(wireKeys(r).contains("pauseEnded") && !wireKeys(r).contains("paused"))
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).returnsToLimitAfterPause)
+    _ = tick(c, &r, 80)
+    assert(!wireKeys(r).contains("pauseEnded"))
+}
+
+func pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused() {
+    var r = Runtime()
+    pauseCharging(&r, adapter: true)
+    assert(wireKeys(r).contains("paused"))
+    assert(try! JSONDecoder().decode(Runtime.self, from: JSONEncoder().encode(r)).chargingPaused)
+    assert(wireKeys(Runtime()).isDisjoint(with: ["paused", "pauseEnded"]))
+    let older = #"{"discharge":false,"topUp":false,"heatBlocked":false,"idleRecharge":false,"state":"Pause"}"#
+    assert(!(try! JSONDecoder().decode(Runtime.self, from: Data(older.utf8))).chargingPaused)
+}
+
+func userPauseSendsNoLimitNotice() {
+    var latch = NoticeLatch(previousLimit: 80)
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, chargingPaused: true, latch: &latch) == [])
+    assert(serviceNotices(from: .pause, to: .charging, adapter: true, limit: 80, latch: &latch) == [])
+    assert(serviceNotices(from: .charging, to: .pause, adapter: true, limit: 80, latch: &latch) == [.limitReached])
+}
+
 let checks: [() -> Void] = [
     aboveLimitHoldsBelowLimitCharges,
+    adapterFollowsExternalConnectedWhileNoDischargeIsForced,
+    forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds,
+    unplugDuringForcedDischargeReadsAsBattery,
+    unreadablePowerContractFallsBackToExternalConnected,
+    powerContractNeedsAnAttachedPortWithPower,
+    detachedPortWithLingeringPowerHasNoContract,
     manualDischargeStopsAtLimit,
     drainAboveLimitOnAdapterDrainsThenHolds,
     idleRangeKeepsPauseUntilBelowRange,
+    pauseHoldsTheCurrentLevelWithoutChangingTheLimit,
+    pauseEndsWhenTheAdapterIsPluggedInAgain,
+    aSingleNoAdapterReadingKeepsThePauseWithoutDischarge,
+    noAdapterReadingsEndThePauseOnlyOnceTheConfirmDelayHasPassed,
+    anAdapterReadingRestartsTheUnplugConfirmDelay,
+    aSingleNoAdapterReadingKeepsTheReturnToLimit,
+    unplugConfirmationIsDueOnlyWhileAPauseWaitsForIt,
+    anUnplugStillAbsentBeforeSleepEndsThePause,
+    anAdapterReadBeforeSleepClearsAStaleUnplugReading,
+    sleepWithoutAPendingUnplugLeavesThePause,
+    withoutAPowerContractAPendingUnplugWaitsForWake,
+    aClockSetBackRestartsTheUnplugConfirmDelay,
+    pauseOnBatteryChangesNothing,
+    manualDischargeOverridesAPause,
+    pauseDuringManualDischargeStopsTheDischarge,
+    pauseHoldsTheCurrentPercentOverAnEarlierHoldLevel,
+    replugAfterAPauseHoldsTheSavedLimit,
+    replugAboveTheLimitWithoutAPauseStillHoldsThatLevel,
+    replugAfterAPauseBelowTheNativeRangeHoldsTheReplugLevel,
+    limitChangeEndsThePauseAndAppliesTheNewLimit,
+    limitChangeEndsTheReturnToLimitAfterAPause,
+    macOSChargePastTheLimitIsDetectedAfterAPause,
+    resumeKeepsTheHoldLevelWhenNotPaused,
+    pauseSurvivesUpdateRestartOnly,
+    pauseDuringCalibrationOrTopUpChangesNothing,
+    topUpOrCalibrationClearsTheReturnToLimit,
+    pauseEndedSurvivesTheStateFileUntilCleared,
+    pauseSurvivesTheStateFileAndOlderStateReadsAsNotPaused,
+    userPauseSendsNoLimitNotice,
     topUpChargesTo100AndClearsOnUnplug,
     heatProtectBlocksThenRechecksAfterHeatWindow,
     calibrationRunsFullCycle,
@@ -1325,7 +1879,6 @@ let checks: [() -> Void] = [
     powerGapOverTwoIntervalsSplitsCurve,
     intervalChangeRestartGapDoesNotSplit,
     realGapAfterIntervalChangeStillSplits,
-    appRefreshFollowsShortPowerIntervalElsePollInterval,
     powermetricsArgumentsFixedExceptIntervalMs,
     powerIntervalDefaultsToFiveSeconds,
     powerIntervalDecodesListedValues,
@@ -1348,6 +1901,12 @@ let checks: [() -> Void] = [
     thinningCutoffUsesNowNotInsertedPoint,
     calibrationPointReplacesDailyPointOfSameTick,
     healthHistoryRequestRoundTrips,
+    statusChangeIgnoresOnlyTheSnapshotReadTime,
+    statusFetchRunsNowAfterTheGapElseWaitsForTheRest,
+    statusFetchFollowsOpenWindowsElseOnlyWaitingBanners,
+    statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack,
+    bannerQueueShowsEachWaitingKindOnceThenEmpties,
+    windowCloseKeepsThePendingFetchOnlyWhileBannersWait,
     healthHistoryRidesOnlyInItsReply,
     olderHealthPayloadsDecode,
     healthRangeStartsThreeMonthsOrOneYearBack,
@@ -1355,6 +1914,7 @@ let checks: [() -> Void] = [
     healthSpanPicksDaysMonthsOrYears,
     healthChartStringsAreTranslated,
     settingsSearchIgnoresAccentsCaseAndRequiresAllWords,
+    notificationsAreFoundByTheKeepAwakeBannerKeywords,
     settingsIndexIdsAreUnique,
     everySettingsRowIDHasAnIndexEntry,
     settingsIndexIsTranslated,
@@ -1368,11 +1928,16 @@ let checks: [() -> Void] = [
     keepAwakeEndIsAbsoluteOrNever,
     keepAwakeExpiresAtItsEnd,
     keepAwakeStopsOnBatteryBelowThreshold,
+    keepAwakeOffBelowBatteryNamesTheThresholdWhileTheReasonHolds,
+    keepAwakeOffBelowBatteryEndsWithTheReason,
+    keepAwakeOffBelowBatteryOnlyAfterALowBatteryEnding,
     lidClosedKeepAwakeAddsSleepDisabledReason,
     keepAwakeHistoryTexts,
     keepAwakeBatteryThresholdIsClamped,
     keepAwakeSurvivesUpdateRestartOnly,
     keepAwakeOffAndForeverSurviveEncoding,
+    savedKeepAwakeUntilDecodesToTheThreeStates,
+    keepAwakeKeepsItsWireField,
     strayDisableSleepIsWarned,
     reenableSleepCommandRoundTrips,
     straySleepWarningIsTranslated,
@@ -1414,6 +1979,18 @@ let checks: [() -> Void] = [
     timeToFullFromBelowTaperAddsTheTaper,
     timeToFullFromAboveTaperFollowsTheFallingCurrent,
     timeToLimitInsideTaperStopsAtTheLimit,
+    savedLanguageReadsBackAsTheSameLanguage,
+    unknownOrMissingSavedLanguageReadsAsSystem,
+    systemLanguageFollowsThePreferredLanguage,
+    deviceOnAMacPortIsNamedAfterThatPort,
+    hubsAndDevicesOutsideAMacPortNameNoPort,
+    deviceWithTheLargestPowerSinkNamesAPortSharedBehindAHub,
+    equalPowerSinksNameThePortAfterTheFirstNameInAnyOrder,
+    devicesBehindAHubWithNoPowerSinkNameNoPort,
+    billboardBehindAHubNeverNamesThePort,
+    phoneDrawingPowerNamesADockOverItsZeroMilliampDevices,
+    directDeviceNamesItsPortOverDevicesBehindAHub,
+    ticksRunOnlyInFullWakeAndHoldsFailSafe,
 ]
 for check in checks { check() }
 print("logic ok")

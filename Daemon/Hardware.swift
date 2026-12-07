@@ -29,18 +29,36 @@ private func negotiatedMilliwatts(_ port: [String: Any]) -> Int {
     return pdMilliwatts > 0 ? pdMilliwatts : configuredMilliwatts
 }
 
-func readBattery() -> Reading? {
+private func portControllerReadings(_ portControllers: Any?) -> [PortControllerReading] {
+    (portControllers as? [[String: Any]] ?? []).compactMap { c in
+        guard let attach = c["PortControllerAttachCount"] as? Int, let detach = c["PortControllerDetachCount"] as? Int,
+              let maxPower = c["PortControllerMaxPower"] as? Int else { return nil }
+        return PortControllerReading(attachCount: attach, detachCount: detach, maxPowerMilliwatts: maxPower)
+    }
+}
+
+private func smartBatteryProperties() -> [String: Any]? {
     let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
     guard s != 0 else { return nil }
     defer { IOObjectRelease(s) }
     var props: Unmanaged<CFMutableDictionary>?
-    guard IORegistryEntryCreateCFProperties(s, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-          let p = props?.takeRetainedValue() as? [String: Any] else { return nil }
+    guard IORegistryEntryCreateCFProperties(s, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS else { return nil }
+    return props?.takeRetainedValue() as? [String: Any]
+}
+
+func readAdapterPowerContract() -> Bool? {
+    smartBatteryProperties().flatMap { adapterPowerContract(portControllerReadings($0["PortControllerInfo"])) }
+}
+
+func readBattery(dischargeForced: Bool) -> Reading? {
+    guard let p = smartBatteryProperties() else { return nil }
 
     var r = Reading()
     let cur = p["CurrentCapacity"] as? Int ?? 0, max = p["MaxCapacity"] as? Int ?? 100
     r.percent = max > 0 ? cur * 100 / max : cur
-    r.adapter = p["ExternalConnected"] as? Bool ?? false
+    // exception: ExternalConnected reads false while CHIE forces a discharge with the adapter plugged, the PD contract stays (https://github.com/Vlor999/chargekeeper/issues/70)
+    r.adapter = adapterConnected(externalConnected: p["ExternalConnected"] as? Bool ?? false, powerContract: adapterPowerContract(portControllerReadings(p["PortControllerInfo"])),
+                                 dischargeForced: dischargeForced)
     let data = p["BatteryData"] as? [String: Any] ?? [:]
     func topLevelOrBatteryData(_ k: String) -> Int? { p[k] as? Int ?? data[k] as? Int }
     r.rawMaxCapacityMAh = topLevelOrBatteryData("AppleRawMaxCapacity") ?? data["FullChargeCapacity"] as? Int
@@ -114,31 +132,54 @@ private func macUSBCPortNumber(_ port: io_registry_entry_t) -> Int? {
     return Int(n.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian })
 }
 
-private func isUSBHub(_ device: io_registry_entry_t) -> Bool { registryProperty(device, "bDeviceClass") as? Int == usbHubDeviceClass }
+private func usbDeviceKind(_ device: io_registry_entry_t) -> USBDeviceKind {
+    switch registryProperty(device, "bDeviceClass") as? Int {
+    case usbHubDeviceClass: return .hub
+    case usbBillboardDeviceClass: return .billboard
+    default: return .other
+    }
+}
 
 private func sanitizedDeviceName(_ raw: String) -> String {
     String(raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(usbDeviceNameMaxLength).map(Character.init))
 }
 
-private func iterationOrderIndependentPick(_ existing: String?, _ new: String) -> String { min(existing ?? new, new) }
+private func macUSBCPortAbove(_ device: io_registry_entry_t) -> (port: Int, behindHub: Bool)? {
+    var child = device
+    IOObjectRetain(child)
+    var entriesBetween = 0
+    while true {
+        var parent: io_registry_entry_t = 0
+        let found = IORegistryEntryGetParentEntry(child, kIOServicePlane, &parent) == KERN_SUCCESS
+        IOObjectRelease(child)
+        guard found else { return nil }
+        if let number = macUSBCPortNumber(parent) {
+            IOObjectRelease(parent)
+            return (number, entriesBetween > 0)
+        }
+        entriesBetween += 1
+        child = parent
+    }
+}
 
-// ponytail: only devices plugged straight into a Mac port are named; a device behind a hub or dock has none (https://github.com/Vlor999/chargekeeper/issues/64)
+private func usbDevice(_ device: io_registry_entry_t) -> USBDevice {
+    USBDevice(kind: usbDeviceKind(device),
+              productName: (registryProperty(device, "USB Product Name") as? String).map(sanitizedDeviceName),
+              powerSinkMilliamps: registryProperty(device, usbPowerSinkAllocationKey) as? Int ?? 0)
+}
+
 // ponytail: PortIndex of PowerOutDetails is assumed equal to usb-c-port-number (both from 1), checked on one Mac only (https://github.com/Vlor999/chargekeeper/issues/65)
 private func usbDeviceNamesByPortIndex() -> [Int: String] {
     var it: io_iterator_t = 0
     guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(usbHostDeviceServiceClass), &it) == KERN_SUCCESS else { return [:] }
     defer { IOObjectRelease(it) }
-    var names: [Int: String] = [:]
+    var devices: [USBDeviceInRegistry] = []
     while case let d = IOIteratorNext(it), d != 0 {
         defer { IOObjectRelease(d) }
-        var port: io_registry_entry_t = 0
-        guard IORegistryEntryGetParentEntry(d, kIOServicePlane, &port) == KERN_SUCCESS else { continue }
-        defer { IOObjectRelease(port) }
-        guard let index = macUSBCPortNumber(port), !isUSBHub(d),
-              let raw = registryProperty(d, "USB Product Name") as? String else { continue }
-        names[index] = iterationOrderIndependentPick(names[index], sanitizedDeviceName(raw))
+        let above = macUSBCPortAbove(d)
+        devices.append(USBDeviceInRegistry(device: usbDevice(d), macUSBCPort: above?.port, behindHub: above?.behindHub ?? false))
     }
-    return names
+    return usbDeviceNamesByMacPort(devices)
 }
 
 private func smcRead(_ key: String) -> [UInt8]? {
@@ -182,6 +223,7 @@ final class Backend {
     private var lastDischarge: Bool?
     private var lastLED: LEDColor?
     private(set) var limitIsEnforced = false
+    var dischargeForced: Bool { lastDischarge == true }
 
     var limitStrategy: LimitStrategy { inhibitKey != nil ? .smcInhibit : .nativeLimit }
     var nativeLimitBelongsToUser: Bool { native && limitStrategy == .smcInhibit }

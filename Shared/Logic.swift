@@ -13,10 +13,73 @@ struct Inputs {
     var now: Date
 }
 
+struct PortControllerReading {
+    var attachCount: Int
+    var detachCount: Int
+    var maxPowerMilliwatts: Int
+}
+
+func adapterPowerContract(_ ports: [PortControllerReading]) -> Bool? {
+    ports.isEmpty ? nil : ports.contains { $0.attachCount > $0.detachCount && $0.maxPowerMilliwatts > 0 }
+}
+
+func adapterConnected(externalConnected: Bool, powerContract: Bool?, dischargeForced: Bool) -> Bool {
+    guard dischargeForced, let powerContract else { return externalConnected }
+    return powerContract
+}
+
 func decide(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let action = policy(c, &r, i)
     if case .hold = action {} else { r.holdLevel = nil }
     return action
+}
+
+func pauseAllowed(_ r: Runtime, adapter: Bool) -> Bool {
+    adapter && r.calibration == nil && !r.topUp
+}
+
+func pauseCharging(_ r: inout Runtime, adapter: Bool) {
+    guard pauseAllowed(r, adapter: adapter) else { return }
+    r.chargingPaused = true
+    r.discharge = false
+    r.holdLevel = nil
+}
+
+func endPause(_ r: inout Runtime) {
+    guard r.chargingPaused else { return }
+    r.chargingPaused = false
+    r.returnsToLimitAfterPause = true
+    r.holdLevel = nil
+}
+
+func clearPause(_ r: inout Runtime) {
+    r.chargingPaused = false
+    r.returnsToLimitAfterPause = false
+}
+
+func pauseAtStart(_ r: Runtime, updateRestart: Bool) -> Runtime {
+    var started = r
+    if !updateRestart { clearPause(&started) }
+    return started
+}
+
+func resumeFromPause(_ r: inout Runtime) {
+    guard r.chargingPaused || r.returnsToLimitAfterPause else { return }
+    clearPause(&r)
+    r.holdLevel = nil
+}
+
+func clampedChargeLimit(_ n: Int) -> Int {
+    min(max(n, chargeLimitPercentRange.lowerBound), chargeLimitPercentRange.upperBound)
+}
+
+func pauseEnds(on cmd: Command, limit: Int) -> Bool {
+    switch cmd {
+    case .setLimit(let n): clampedChargeLimit(n) != limit
+    case .dischargeTo, .topUp(true), .calibrate(true): true
+    case .setConfig(let c): clampedChargeLimit(c.limit) != limit
+    default: false
+    }
 }
 
 private func hold(_ level: Int, _ r: inout Runtime) -> Action {
@@ -26,7 +89,10 @@ private func hold(_ level: Int, _ r: inout Runtime) -> Action {
 
 private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     let pct = i.percent
-    if !i.adapter { r.topUp = false }
+    if i.adapter { r.noAdapterSince = nil }
+    else if unplugUnconfirmed(&r, now: i.now) { return .hold(at: pct) }
+    else { r.topUp = false; endPause(&r) }
+    if pct <= c.limit || r.topUp || r.calibration != nil { r.returnsToLimitAfterPause = false }
     if r.discharge && pct <= c.limit { r.discharge = false }
 
     if let phase = r.calibration, let action = calibrationAction(phase, c, &r, i) { return action }
@@ -41,6 +107,11 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
         return pct >= 100 ? hold(100, &r) : .charge(to: 100)
     }
 
+    if r.chargingPaused && !r.discharge {
+        r.state = .pause
+        return hold(pct, &r)
+    }
+
     if pct > c.limit && (r.discharge || c.drainAboveLimitOnAdapter) {
         r.state = .discharging
         return .discharge
@@ -48,7 +119,7 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     if pct >= c.limit {
         r.isRefillingToLimit = false
         r.state = .pause
-        return hold(pct, &r)
+        return hold(r.returnsToLimitAfterPause && c.limit >= nativeChargeLimitPercentRange.lowerBound ? c.limit : pct, &r)
     }
 
     updateHeatBlock(c, &r, i)
@@ -61,6 +132,23 @@ private func policy(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
     }
     r.state = .charging
     return .charge(to: c.limit)
+}
+
+private func unplugUnconfirmed(_ r: inout Runtime, now: Date) -> Bool {
+    guard r.chargingPaused || r.returnsToLimitAfterPause else { return false }
+    let since = min(r.noAdapterSince ?? now, now)
+    r.noAdapterSince = since
+    return now.timeIntervalSince(since) < unplugConfirmDelay
+}
+
+func unplugConfirmationDue(_ r: Runtime) -> Date? {
+    guard r.chargingPaused || r.returnsToLimitAfterPause, let since = r.noAdapterSince else { return nil }
+    return since.addingTimeInterval(unplugConfirmDelay)
+}
+
+func settleUnplugBeforeSleep(_ r: inout Runtime, powerContract: Bool?) {
+    guard r.noAdapterSince != nil, let powerContract else { return }
+    if powerContract { r.noAdapterSince = nil } else { endPause(&r) }
 }
 
 private func calibrationAction(_ phase: CalibrationPhase, _ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action? {
@@ -198,13 +286,23 @@ private func taperCurrentShare(atPercent p: Int) -> Double {
     return 1 - (1 - chargeTaperEndCurrentFraction) * intoTaper
 }
 
+struct PastLimitReading {
+    var action: Action
+    var state: ChargeState
+    var currentReflectsThisMode: Bool
+    var serviceInControl: Bool
+    var adapter: Bool
+    var limit: Int
+    var percent: Int
+    var amperageMilliamps: Int?
+    var watts: Double
+}
+
 // exception: macOS 26.4+ now and then charges to 100 % to recalibrate the gauge, a cause readable only with a private entitlement, so the episode is detected from its effect (https://github.com/Vlor999/chargekeeper/commit/baf88803900433fb05626892d550d114dee14677)
-// ponytail: 11 parameters, with the `settled` and `inControl` flags; a reading type would name them but changes the Daemon call (https://github.com/Vlor999/chargekeeper/issues/68)
-func pastLimitEpisode(_ a: Action, state: ChargeState, settled currentReflectsThisMode: Bool, inControl: Bool, adapter: Bool, limit: Int, percent: Int, amperage: Int?,
-                      watts: Double, since: inout Date?, now: Date) -> Int? {
-    guard adapter, let held = serviceHeldLevel(a, state: state, limit: limit), percent > held else { since = nil; return nil }
-    let charging = milliamps(amperage: amperage, watts: watts) >= minEstimableCurrentMilliamps
-    guard since == nil, currentReflectsThisMode, inControl, percent >= held + nativeChargeLimitStepPercent, charging else { return nil }
+func pastLimitEpisode(_ r: PastLimitReading, since: inout Date?, now: Date) -> Int? {
+    guard r.adapter, let held = serviceHeldLevel(r.action, state: r.state, limit: r.limit), r.percent > held else { since = nil; return nil }
+    let charging = milliamps(amperage: r.amperageMilliamps, watts: r.watts) >= minEstimableCurrentMilliamps
+    guard since == nil, r.currentReflectsThisMode, r.serviceInControl, r.percent >= held + nativeChargeLimitStepPercent, charging else { return nil }
     since = now
     return held
 }
@@ -248,14 +346,14 @@ struct NoticeLatch: Equatable {
     var previousLimit: Int?
 }
 
-func serviceNotices(from prev: ChargeState, to now: ChargeState, adapter: Bool, limit: Int, latch l: inout NoticeLatch) -> [ServiceNotice] {
+func serviceNotices(from prev: ChargeState, to now: ChargeState, adapter: Bool, limit: Int, chargingPaused: Bool = false, latch l: inout NoticeLatch) -> [ServiceNotice] {
     let limitChanged = l.previousLimit != limit
     l.previousLimit = limit
     if limitChanged || !adapter { l.limitNoticeSent = false }
     guard adapter else { return [] }
     var out: [ServiceNotice] = []
     if heatProtectStarted(from: prev, to: now) { out.append(.heatProtect) }
-    if limitReached(from: prev, to: now, limitChanged: limitChanged) && !l.limitNoticeSent {
+    if !chargingPaused && limitReached(from: prev, to: now, limitChanged: limitChanged) && !l.limitNoticeSent {
         l.limitNoticeSent = true
         out.append(.limitReached)
     }

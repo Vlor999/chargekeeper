@@ -27,6 +27,35 @@ enum PowerInterval: Int, Codable, CaseIterable { case off = 0, s1 = 1, s2 = 2, s
 
 enum KeepAwakeDuration: Int, Codable, CaseIterable { case m30 = 30, h1 = 60, h2 = 120, h4 = 240, untilOff = 0 }
 
+enum KeepAwake: Equatable {
+    case off, until(Date), untilTurnedOff
+
+    private static let untilTurnedOffOnWire = Date.distantFuture
+
+    init(wireUntil: Date?) {
+        switch wireUntil {
+        case nil: self = .off
+        case Self.untilTurnedOffOnWire?: self = .untilTurnedOff
+        case let end?: self = .until(end)
+        }
+    }
+
+    var wireUntil: Date? {
+        switch self {
+        case .off: nil
+        case .until(let end): end
+        case .untilTurnedOff: Self.untilTurnedOffOnWire
+        }
+    }
+
+    var isOn: Bool { self != .off }
+
+    func hasEnded(at now: Date) -> Bool {
+        guard case .until(let end) = self else { return false }
+        return end <= now
+    }
+}
+
 enum LEDColor: String, Codable, CaseIterable { case system, off, green, orange, orangeBlink }
 
 enum LEDSetting: String, Codable, CaseIterable { case system, indicate, alwaysOff }
@@ -175,11 +204,25 @@ struct Runtime: Codable, Equatable {
     var state: ChargeState = .charging
     var calibrationStartSnapshot: BatterySnapshot?
     var macOSPastLimitSince: Date?
-    // ponytail: `.distantFuture` stands for "until turned off" (https://github.com/Vlor999/chargekeeper/issues/56)
-    var keepAwakeUntil: Date?
+    var noAdapterSince: Date?
+    private var keepAwakeUntil: Date?
+    private var paused: Bool?
+    var chargingPaused: Bool {
+        get { paused ?? false }
+        set { paused = newValue ? true : nil }
+    }
+    private var pauseEnded: Bool?
+    var returnsToLimitAfterPause: Bool {
+        get { pauseEnded ?? false }
+        set { pauseEnded = newValue ? true : nil }
+    }
+    var keepAwake: KeepAwake {
+        get { KeepAwake(wireUntil: keepAwakeUntil) }
+        set { keepAwakeUntil = newValue.wireUntil }
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil
+        case discharge, topUp, calibration, phaseStart, ledOverride, holdLevel, heatBlocked, heatSince, state, keepAwakeUntil, paused, pauseEnded
         case isRefillingToLimit = "idleRecharge", calibrationStartSnapshot = "calibrationBefore", macOSPastLimitSince = "pastLimitSince"
     }
 }
@@ -250,7 +293,7 @@ struct CalibrationResult: Codable, Equatable {
     var after: BatterySnapshot
 }
 
-struct PortPower: Codable {
+struct PortPower: Codable, Equatable {
     var deviceName: String?
     var watts: Double
     var negotiatedWatts: Double?
@@ -280,7 +323,7 @@ struct SoCPowerPoint: Codable, Equatable {
     }
 }
 
-struct Status: Codable {
+struct Status: Codable, Equatable {
     var config: Config
     var runtime: Runtime
     var percent: Int
@@ -308,6 +351,40 @@ struct Status: Codable {
         case batteryChargeWatts = "batteryWatts", batteryChargeMilliamps = "batteryAmperage", usbCOutputPorts = "ports"
         case systemSettingsChargeLimit = "appleChargeLimit"
     }
+}
+
+extension Status {
+    var withoutSnapshotReadTime: Status {
+        var s = self
+        s.battery?.date = .distantPast
+        return s
+    }
+}
+
+func statusChanged(from old: Status?, to new: Status) -> Bool { old?.withoutSnapshotReadTime != new.withoutSnapshotReadTime }
+
+func statusFetchDelay(lastFetch: Date, now: Date) -> TimeInterval {
+    min(minSecondsBetweenStatusFetches, max(0, minSecondsBetweenStatusFetches - now.timeIntervalSince(lastFetch)))
+}
+
+struct BannerQueue<Kind: Hashable> {
+    private var waiting: Set<Kind> = []
+
+    var keepsPendingFetchOnWindowClose: Bool { !waiting.isEmpty }
+
+    mutating func add(_ kind: Kind) { waiting.insert(kind) }
+
+    mutating func takeAll() -> Set<Kind> {
+        defer { waiting = [] }
+        return waiting
+    }
+}
+
+enum StatusFetch { case withPowerHistory, plain }
+
+func statusFetch(windowOpen: Bool, bannerWaiting: Bool) -> StatusFetch? {
+    if windowOpen { return .withPowerHistory }
+    return bannerWaiting ? .plain : nil
 }
 
 enum Command: Codable {

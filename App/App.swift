@@ -24,8 +24,8 @@ struct ChargeKeeperApp: App {
 }
 
 final class AppModel: ObservableObject {
-    @Published var status: Status? { didSet { scheduleRefresh() } }
-    @Published var error: String?
+    @Published var status: Status?
+    @Published private(set) var failure: Error?
     @Published var serviceStatus: SMAppService.Status = .notRegistered
     let battery = BatteryLevel()
     let service = SMAppService.daemon(plistName: "com.vlor999.jauge.daemon.plist")
@@ -33,13 +33,15 @@ final class AppModel: ObservableObject {
     let updater: SPUStandardUpdaterController
     private let retainedUpdaterDelegate: InstallNowUpdateWatcher
     private let retainedNotificationDelegate = ForegroundBannerDelegate()
-    private var timer: Timer?
-    private var refreshEvery: TimeInterval = 0
-    private var calibrationToken: Int32 = 0, heatToken: Int32 = 0, limitToken: Int32 = 0, adapterToken: Int32 = 0
+    private var statusChangedToken: Int32?
+    private var lastFetch = Date.distantPast
+    private var pendingFetch: DispatchWorkItem?
+    private var waitingBanners = BannerQueue<NoticeKind>()
+    private var calibrationToken: Int32 = 0, heatToken: Int32 = 0, limitToken: Int32 = 0, adapterToken: Int32 = 0, keepAwakeToken: Int32 = 0
     var openWindowCount = 0 {
         didSet {
-            guard openWindowCount > 0 else { return stopRefresh() }
-            scheduleRefresh()
+            guard openWindowCount > 0 else { return stopFollowingService() }
+            followServiceChanges()
             refresh()
         }
     }
@@ -63,28 +65,61 @@ final class AppModel: ObservableObject {
     }
 
     private func observeServiceSignals() {
-        notify_register_dispatch(DarwinNotification.calibrationDone.name, &calibrationToken, .main) { [weak self] _ in self?.run(.status()) }
-        notify_register_dispatch(DarwinNotification.heatProtect.name, &heatToken, .main) { [weak self] _ in self?.showLiveBanner(for: .heat) }
-        notify_register_dispatch(DarwinNotification.limitReached.name, &limitToken, .main) { [weak self] _ in self?.showLiveBanner(for: .limit) }
-        notify_register_dispatch(DarwinNotification.calibrationNeedsAdapter.name, &adapterToken, .main) { [weak self] _ in self?.showLiveBanner(for: .adapter) }
+        notify_register_dispatch(DarwinNotification.calibrationDone.name, &calibrationToken, .main) { [weak self] _ in self?.bannerNotified(.calibration) }
+        notify_register_dispatch(DarwinNotification.heatProtect.name, &heatToken, .main) { [weak self] _ in self?.bannerNotified(.heat) }
+        notify_register_dispatch(DarwinNotification.limitReached.name, &limitToken, .main) { [weak self] _ in self?.bannerNotified(.limit) }
+        notify_register_dispatch(DarwinNotification.calibrationNeedsAdapter.name, &adapterToken, .main) { [weak self] _ in self?.bannerNotified(.adapter) }
+        notify_register_dispatch(DarwinNotification.keepAwakeLowBattery.name, &keepAwakeToken, .main) { [weak self] _ in self?.bannerNotified(.keepAwake) }
     }
 
-    // ponytail: polls the service socket every 1-2 s while a window is open; a push from the service would remove the polling (https://github.com/Vlor999/chargekeeper/issues/53)
-    private func scheduleRefresh() {
-        guard openWindowCount > 0 else { return }
-        let every = appRefreshInterval(status?.config.powerInterval ?? .s5)
-        guard timer == nil || every != refreshEvery else { return }
-        refreshEvery = every
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in self?.refresh() }
+    private func bannerNotified(_ kind: NoticeKind) {
+        guard kind == .calibration || kind.enabled else { return }
+        guard kind != .keepAwake || openWindowCount == 0 else { return }
+        waitingBanners.add(kind)
+        fetchStatusAtMostEverySecond()
     }
 
-    private func stopRefresh() {
-        timer?.invalidate()
-        timer = nil
+    private func followServiceChanges() {
+        guard statusChangedToken == nil else { return }
+        var token: Int32 = 0
+        guard notify_register_dispatch(DarwinNotification.statusChanged.name, &token, .main, { [weak self] _ in self?.fetchStatusAtMostEverySecond() }) == NOTIFY_STATUS_OK else { return }
+        statusChangedToken = token
+    }
+
+    private func stopFollowingService() {
+        statusChangedToken.map { _ = notify_cancel($0) }
+        statusChangedToken = nil
+        guard !waitingBanners.keepsPendingFetchOnWindowClose else { return }
+        pendingFetch?.cancel()
+        pendingFetch = nil
+    }
+
+    private func fetchStatusAtMostEverySecond() {
+        guard pendingFetch == nil else { return }
+        let wait = statusFetchDelay(lastFetch: lastFetch, now: Date())
+        guard wait > 0 else { return fetchStatus() }
+        let fetch = DispatchWorkItem { [weak self] in
+            self?.pendingFetch = nil
+            self?.fetchStatus()
+        }
+        pendingFetch = fetch
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: fetch)
+    }
+
+    private func fetchStatus() {
+        let banners = waitingBanners.takeAll()
+        switch statusFetch(windowOpen: openWindowCount > 0, bannerWaiting: !banners.isEmpty) {
+        case .withPowerHistory: refresh()
+        case .plain:
+            lastFetch = Date()
+            run(.status())
+        case nil: return
+        }
+        banners.forEach { showLiveBanner(for: $0) }
     }
 
     func refresh() {
+        lastFetch = Date()
         run(.status(includePowerHistory: true))
         let h = powerHistoryIfServiceAnswered
         if h != lastKnownPowerHistory { lastKnownPowerHistory = h }
@@ -94,10 +129,13 @@ final class AppModel: ObservableObject {
         if unexplained != sleepDisabledWithoutReason { sleepDisabledWithoutReason = unexplained }
     }
 
+    var error: String? { failure.map { tr($0.localizedDescription) } }
+    var serviceDidNotAnswer: Bool { (failure as? ClientError) == .closedWithoutReply }
+
     private var powerHistoryIfServiceAnswered: [SoCPowerPoint] { error == nil ? status?.socHistory ?? [] : [] }
 
     func enableService() {
-        do { try service.register() } catch { self.error = error.localizedDescription }
+        do { try service.register() } catch { failure = error }
         if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         serviceStatus = service.status
     }
@@ -108,7 +146,7 @@ final class AppModel: ObservableObject {
         case .setConfig(let c) where NoticeKind.calibration.enabled && c.tasks.contains { $0.enabled && $0.action == .calibrate }: requestNotificationPermission()
         default: break
         }
-        do { status = try send(cmd); error = nil } catch { self.error = tr(error.localizedDescription) }
+        do { status = try send(cmd); failure = nil } catch { failure = error }
         if let s = status { notifyCalibration(s.lastCalibration) }
     }
 
@@ -143,7 +181,6 @@ final class AppModel: ObservableObject {
 
     private func showLiveBanner(for kind: NoticeKind) {
         guard kind.enabled else { return }
-        run(.status())
         guard let s = status, error == nil else { return }
         let n = UNMutableNotificationContent()
         switch kind {
@@ -157,6 +194,10 @@ final class AppModel: ObservableObject {
             guard s.calibrationWaitsForAdapter else { return }
             n.title = tr("Calibration paused")
             n.body = tr("Plug in the adapter to continue calibration.")
+        case .keepAwake:
+            guard openWindowCount == 0, let minBattery = s.keepAwakeOffBelowBattery else { return }
+            n.title = tr("Keep awake turned off")
+            n.body = tr("On battery at %@ %%, below %@ %%.", number(Double(s.percent)), number(Double(minBattery)))
         case .calibration: return
         }
         deliverAfterAskingPermission(kind.rawValue, n) { _ in }
@@ -245,7 +286,7 @@ struct MenuCenteredUnderStatusItem: NSViewRepresentable {
 }
 
 enum NoticeKind: String, CaseIterable, Identifiable {
-    case calibration, adapter, heat, limit
+    case calibration, adapter, heat, limit, keepAwake
 
     var id: Self { self }
     var key: String { "notify." + rawValue }
@@ -258,6 +299,7 @@ enum NoticeKind: String, CaseIterable, Identifiable {
         case .adapter: tr("Calibration needs the adapter")
         case .heat: tr("Heat protection paused charging")
         case .limit: tr("Charge limit reached")
+        case .keepAwake: tr("Keep awake turned off on low battery")
         }
     }
 }
@@ -322,12 +364,20 @@ extension Status {
         let r = runtime
         let to = { (t: Int) in eta(toPercent: t).map { tr("%@ to %@ %%", $0, number(Double(t))) } }
         switch r.state {
+        case .pause where r.chargingPaused: return (tr("Paused"), tr("%@ %% held until unplugged", number(Double(r.holdLevel ?? percent))))
+        case .pause where r.returnsToLimitAfterPause && percent > config.limit: return (tr("Paused"), tr("Held above the %@ %% limit", number(Double(config.limit))))
         case .pause: return (tr("Paused"), tr("%@ %% reached", number(Double(config.limit))))
         case .charging: return (r.state.label, to(config.limit))
         case .topup: return (r.state.label, to(100))
         case .discharging where adapter: return (r.state.label, to(config.limit))
         default: return (r.state.label, nil)
         }
+    }
+
+    var pastLimitAdvice: String {
+        if runtime.state == .discharging { return tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.") }
+        if runtime.chargingPaused { return tr("Battery is above the paused level while plugged in (macOS charged it). Automatic discharge does not apply during a pause, which ends when you unplug.") }
+        return tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit.")
     }
 
     var calibrationLine: String? {
@@ -365,9 +415,11 @@ extension KeepAwakeDuration {
 
 extension Status {
     var keepAwakeLine: String? {
-        guard let until = runtime.keepAwakeUntil else { return nil }
-        return until == .distantFuture ? tr("Awake until turned off")
-            : tr("Awake until %@", until.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(appLocale)))
+        switch runtime.keepAwake {
+        case .off: nil
+        case .untilTurnedOff: tr("Awake until turned off")
+        case .until(let end): tr("Awake until %@", end.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(appLocale)))
+        }
     }
 }
 
@@ -403,6 +455,8 @@ struct MenuView: View {
                 Text(tr("Allow “ChargeKeeper” in System Settings > General > Login Items > Allow in the Background."))
                     .font(.caption).foregroundStyle(.secondary)
                 Button(tr("Open System Settings")) { SMAppService.openSystemSettingsLoginItems() }
+            case .enabled where m.serviceDidNotAnswer:
+                Text(tr(ClientError.closedWithoutReply.localizedDescription)).font(.caption).foregroundStyle(.secondary)
             case .enabled:
                 Text(tr("Starting the service…")).font(.caption).foregroundStyle(.secondary)
             default:
@@ -434,7 +488,7 @@ struct MenuView: View {
             .font(.caption)
         }
         if r.macOSPastLimitSince != nil && s.adapter {
-            Label(r.state == .discharging ? tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper discharges it back to the limit.") : tr("Battery is above the limit while plugged in (macOS charged it). ChargeKeeper holds this level and does not discharge. Turn on Automatic discharge to return to the limit."), systemImage: "info.circle")
+            Label(s.pastLimitAdvice, systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -447,7 +501,7 @@ struct MenuView: View {
                     .frame(width: 44).multilineTextAlignment(.trailing)
                 Text("%")
             }
-            Slider(value: Binding(get: { limit ?? Double(s.config.limit) }, set: { limit = $0 }), in: 20...100, step: 1) { editing in
+            Slider(value: Binding(get: { limit ?? Double(s.config.limit) }, set: { limit = $0 }), in: Double(chargeLimitPercentRange.lowerBound)...Double(chargeLimitPercentRange.upperBound), step: 1) { editing in
                 if !editing, let l = limit { m.run(.setLimit(Int(l))); limit = nil }
             }
             if s.config.idle {
@@ -467,19 +521,24 @@ struct MenuView: View {
         HStack {
             Button(r.calibration == nil ? tr("Start Calibration") : tr("Stop Calibration")) { m.run(.calibrate(r.calibration == nil)) }
             Button(tr("Pause")) { m.run(.pause) }
+                .disabled(!pauseAllowed(r, adapter: s.adapter))
         }
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Toggle(tr("Keep awake"), isOn: Binding(get: { r.keepAwakeUntil != nil }, set: { m.run($0 ? .keepAwake(awakeFor) : .stopKeepAwake) }))
+                Toggle(tr("Keep awake"), isOn: Binding(get: { r.keepAwake.isOn }, set: { m.run($0 ? .keepAwake(awakeFor) : .stopKeepAwake) }))
                     .fixedSize()
                 Spacer(minLength: 8)
-                Picker("", selection: Binding(get: { awakeFor }, set: { chooseKeepAwakeDuration($0, restartingFromNowIfOn: r.keepAwakeUntil != nil) })) {
+                Picker("", selection: Binding(get: { awakeFor }, set: { chooseKeepAwakeDuration($0, restartingFromNowIfOn: r.keepAwake.isOn) })) {
                     ForEach(KeepAwakeDuration.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .labelsHidden()
             }
             Toggle(tr("Even with the lid closed"), isOn: m.config(\.keepAwakeWithLidClosed))
             if let line = s.keepAwakeLine { Text(line).font(.caption).foregroundStyle(.secondary) }
+            if let minBattery = s.keepAwakeOffBelowBattery {
+                Label(tr("Keep awake off: battery below %@ %%", number(Double(minBattery))), systemImage: "battery.25percent")
+                    .font(.caption).foregroundStyle(.orange)
+            }
         }
 
         if flowInMenu { PowerFlow(s: s).frame(height: 110) }
