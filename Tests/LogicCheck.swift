@@ -1797,6 +1797,18 @@ func holdStartSurvivesAnUnplug() {
     assert(50 == watchedTick(c, &r, 51 + nativeChargeLimitStepPercent, at: unplugConfirmDelay + 60, since: &since, hold: &hold))
 }
 
+func pastLimitEpisodeNeverStartsBelowAStepAboveTheHeldLevel() {
+    var c = Config(); c.limit = 80
+    var r = Runtime()
+    var since: Date?
+    var hold: HoldStart?
+    pauseCharging(&r, adapter: true)
+    assert(nil == watchedTick(c, &r, 83, mA: 0, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 81, mA: -900, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 86, since: &since, hold: &hold))
+    assert(r.state == .pause && since == nil)
+}
+
 func limitChangeEndsTheReturnToLimitAfterAPause() {
     var c = Config(); c.limit = 80
     var r = Runtime()
@@ -1902,6 +1914,7 @@ let checks: [() -> Void] = [
     limitChangeEndsTheReturnToLimitAfterAPause,
     macOSChargePastTheLimitIsDetectedAfterAPause,
     holdStartSurvivesAnUnplug,
+    pastLimitEpisodeNeverStartsBelowAStepAboveTheHeldLevel,
     resumeKeepsTheHoldLevelWhenNotPaused,
     pauseSurvivesUpdateRestartOnly,
     pauseDuringCalibrationOrTopUpChangesNothing,
