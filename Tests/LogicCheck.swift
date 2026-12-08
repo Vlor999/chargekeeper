@@ -599,6 +599,27 @@ func pastLimitEpisodeAfterALoweredLimitStartsOnceTheLevelClimbsAStepAboveTheHold
     assert(50 == drainingTo50Episode(58 + nativeChargeLimitStepPercent, mA: 900, since: &since, hold: &hold))
 }
 
+func aChangeOfHeldLevelStartsANewLowestPercent() {
+    var since: Date? = nil
+    var hold: HoldStart? = nil
+    func dischargeTo(_ limit: Int, _ percent: Int, mA: Int, inControl: Bool) -> Int? {
+        pastLimitEpisode(PastLimitReading(action: .discharge, state: .discharging, currentReflectsThisMode: true, serviceInControl: inControl, adapter: true,
+                                          limit: limit, percent: percent, amperageMilliamps: mA, watts: 0), since: &since, holdStart: &hold, now: Date())
+    }
+    assert(nil == dischargeTo(60, 60, mA: 0, inControl: true))
+    assert(nil == dischargeTo(60, 66, mA: 900, inControl: false))
+    assert(nil == dischargeTo(50, 66, mA: 6500, inControl: true))
+}
+
+func leavingTheHoldOnTheAdapterClearsTheHoldStart() {
+    var since: Date? = nil
+    var hold: HoldStart? = nil
+    assert(nil == drainingTo50Episode(50, mA: 0, since: &since, hold: &hold))
+    assert(nil == pastLimitEpisode(PastLimitReading(action: .charge(to: 80), state: .charging, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
+                                                    limit: 80, percent: 58, amperageMilliamps: 6500, watts: 0), since: &since, holdStart: &hold, now: Date()))
+    assert(nil == drainingTo50Episode(58, mA: 6500, since: &since, hold: &hold))
+}
+
 func pastLimitEpisodeCountsFromTheLowestLevelSinceTheHoldStarted() {
     var since: Date? = nil
     var hold: HoldStart? = nil
@@ -1742,16 +1763,24 @@ func resumeKeepsTheHoldLevelWhenNotPaused() {
     assert(r.holdLevel == 83)
 }
 
+func watchedTick(_ c: Config, _ r: inout Runtime, _ pct: Int, ac: Bool = true, mA: Int = 900, at t: TimeInterval = 0,
+                 since: inout Date?, hold: inout HoldStart?) -> Int? {
+    let a = tick(c, &r, pct, ac: ac, at: t)
+    return pastLimitEpisode(PastLimitReading(action: a, state: r.state, currentReflectsThisMode: true, serviceInControl: true, adapter: ac, limit: c.limit,
+                                             percent: pct, amperageMilliamps: mA, watts: 0), since: &since, holdStart: &hold, now: at(t))
+}
+
 func macOSChargePastTheLimitIsDetectedAfterAPause() {
     var c = Config(); c.limit = 80
     var r = Runtime()
-    pauseCharging(&r, adapter: true)
-    _ = tick(c, &r, 83); _ = tick(c, &r, 83, ac: false); _ = tick(c, &r, 83, ac: false, at: unplugConfirmDelay)
-    let a = tick(c, &r, 95)
     var since: Date?
-    var hold: HoldStart? = HoldStart(level: c.limit, lowestPercent: 83)
-    assert(r.returnsToLimitAfterPause && pastLimitEpisode(PastLimitReading(action: a, state: r.state, currentReflectsThisMode: true, serviceInControl: true, adapter: true,
-                                                                            limit: c.limit, percent: 95, amperageMilliamps: 900, watts: 0), since: &since, holdStart: &hold, now: at(0)) == 80)
+    var hold: HoldStart?
+    pauseCharging(&r, adapter: true)
+    assert(nil == watchedTick(c, &r, 83, mA: 0, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 83, ac: false, mA: -900, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 83, ac: false, mA: -900, at: unplugConfirmDelay, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 83, mA: 0, at: unplugConfirmDelay + 30, since: &since, hold: &hold))
+    assert(r.returnsToLimitAfterPause && 80 == watchedTick(c, &r, 95, at: unplugConfirmDelay + 60, since: &since, hold: &hold))
 }
 
 func limitChangeEndsTheReturnToLimitAfterAPause() {
@@ -1916,6 +1945,8 @@ let checks: [() -> Void] = [
     limitLoweredBelowTheLevelWhileChargingIsNotAPastLimitEpisode,
     pastLimitEpisodeAfterALoweredLimitStartsOnceTheLevelClimbsAStepAboveTheHoldStart,
     pastLimitEpisodeCountsFromTheLowestLevelSinceTheHoldStarted,
+    aChangeOfHeldLevelStartsANewLowestPercent,
+    leavingTheHoldOnTheAdapterClearsTheHoldStart,
     systemSettingsChargeLimitCountsOnlyWhenEnabledIn50to99,
     ledShowsGreenAtLimitAndBlinksOrangeWhenDischarging,
     monthlyOn31stSkipsShortMonths,
