@@ -296,13 +296,28 @@ struct PastLimitReading {
     var watts: Double
 }
 
+struct HoldStart {
+    var level: Int
+    var lowestPercent: Int
+}
+
 // exception: macOS 26.4+ now and then charges to 100 % to recalibrate the gauge, a cause readable only with a private entitlement, so the episode is detected from its effect (https://github.com/Vlor999/chargekeeper/commit/baf88803900433fb05626892d550d114dee14677)
-func pastLimitEpisode(_ r: PastLimitReading, since: inout Date?, now: Date) -> Int? {
-    guard r.adapter, let held = serviceHeldLevel(r.action, state: r.state, limit: r.limit), r.percent > held else { since = nil; return nil }
+func pastLimitEpisode(_ r: PastLimitReading, since: inout Date?, holdStart: inout HoldStart?, now: Date) -> Int? {
+    guard r.adapter else { since = nil; return nil }
+    guard let held = serviceHeldLevel(r.action, state: r.state, limit: r.limit) else { since = nil; holdStart = nil; return nil }
+    let start = continuedHold(holdStart, level: held, percent: r.percent)
+    holdStart = start
+    guard r.percent > held else { since = nil; return nil }
     let charging = milliamps(amperage: r.amperageMilliamps, watts: r.watts) >= minEstimableCurrentMilliamps
-    guard since == nil, r.currentReflectsThisMode, r.serviceInControl, r.percent >= held + nativeChargeLimitStepPercent, charging else { return nil }
+    let chargedFromHoldStart = r.percent >= max(held, start.lowestPercent) + nativeChargeLimitStepPercent
+    guard since == nil, r.currentReflectsThisMode, r.serviceInControl, chargedFromHoldStart, charging else { return nil }
     since = now
     return held
+}
+
+private func continuedHold(_ previous: HoldStart?, level: Int, percent: Int) -> HoldStart {
+    guard let previous, previous.level == level else { return HoldStart(level: level, lowestPercent: percent) }
+    return HoldStart(level: level, lowestPercent: min(previous.lowestPercent, percent))
 }
 
 private func serviceHeldLevel(_ a: Action, state: ChargeState, limit: Int) -> Int? {
