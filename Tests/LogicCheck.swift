@@ -1789,11 +1789,12 @@ func holdStartSurvivesAnUnplug() {
     var since: Date?
     var hold: HoldStart?
     assert(nil == watchedTick(c, &r, 58, mA: 6500, since: &since, hold: &hold))
-    assert(nil == watchedTick(c, &r, 52, mA: -3000, since: &since, hold: &hold))
-    assert(nil == watchedTick(c, &r, 52, ac: false, mA: -900, since: &since, hold: &hold))
-    assert(nil == watchedTick(c, &r, 52, ac: false, mA: -900, at: unplugConfirmDelay, since: &since, hold: &hold))
-    assert(nil == watchedTick(c, &r, 55, at: unplugConfirmDelay + 30, since: &since, hold: &hold))
-    assert(50 == watchedTick(c, &r, 52 + nativeChargeLimitStepPercent, at: unplugConfirmDelay + 60, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 51, mA: -3000, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 54, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 54, ac: false, mA: -900, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 53, ac: false, mA: -900, at: unplugConfirmDelay, since: &since, hold: &hold))
+    assert(nil == watchedTick(c, &r, 53, at: unplugConfirmDelay + 30, since: &since, hold: &hold))
+    assert(50 == watchedTick(c, &r, 51 + nativeChargeLimitStepPercent, at: unplugConfirmDelay + 60, since: &since, hold: &hold))
 }
 
 func limitChangeEndsTheReturnToLimitAfterAPause() {
