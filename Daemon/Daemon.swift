@@ -14,6 +14,7 @@ struct ResetOnRestart {
     var notices = NoticeLatch()
     var adapterNotices = AdapterNoticeState()
     var lastAction: Action?
+    var holdStart: HoldStart?
 }
 
 enum CommandSource { case user, scheduledTask }
@@ -117,7 +118,7 @@ final class Daemon {
         resetOnRestart.lastAction = a
         let reading = PastLimitReading(action: a, state: s.runtime.state, currentReflectsThisMode: settled, serviceInControl: hw.limitIsEnforced, adapter: rd.adapter,
                                        limit: s.config.limit, percent: rd.percent, amperageMilliamps: rd.batteryChargeMilliamps, watts: rd.batteryWatts)
-        if let held = pastLimitEpisode(reading, since: &s.runtime.macOSPastLimitSince, now: now) {
+        if let held = pastLimitEpisode(reading, since: &s.runtime.macOSPastLimitSince, holdStart: &resetOnRestart.holdStart, now: now) {
             record(HistoryEntry(event: .chargedPastLimit, percent: held))
         }
         for n in serviceNotices(from: prev, to: s.runtime.state, adapter: rd.adapter, limit: s.config.limit, chargingPaused: s.runtime.chargingPaused,
