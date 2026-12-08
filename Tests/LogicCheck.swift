@@ -66,15 +66,10 @@ func unreadablePowerContractFallsBackToExternalConnected() {
     assert(!adapterConnected(externalConnected: false, powerContract: nil, dischargeForced: true))
 }
 
-func powerContractNeedsAnAttachedPortWithPower() {
+func powerContractNeedsAPortWithPower() {
     assert(adapterPowerContract([]) == nil)
-    assert(adapterPowerContract([PortControllerReading(attachCount: 5, detachCount: 4, maxPowerMilliwatts: 0)]) == false)
-    assert(adapterPowerContract([PortControllerReading(attachCount: 13, detachCount: 13, maxPowerMilliwatts: 0),
-                                 PortControllerReading(attachCount: 5, detachCount: 4, maxPowerMilliwatts: 139720)]) == true)
-}
-
-func detachedPortWithLingeringPowerHasNoContract() {
-    assert(adapterPowerContract([PortControllerReading(attachCount: 4, detachCount: 4, maxPowerMilliwatts: 139720)]) == false)
+    assert(adapterPowerContract([PortControllerReading(maxPowerMilliwatts: 0)]) == false)
+    assert(adapterPowerContract([PortControllerReading(maxPowerMilliwatts: 0), PortControllerReading(maxPowerMilliwatts: 139720)]) == true)
 }
 
 func manualDischargeStopsAtLimit() {
@@ -1783,8 +1778,7 @@ let checks: [() -> Void] = [
     forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds,
     unplugDuringForcedDischargeReadsAsBattery,
     unreadablePowerContractFallsBackToExternalConnected,
-    powerContractNeedsAnAttachedPortWithPower,
-    detachedPortWithLingeringPowerHasNoContract,
+    powerContractNeedsAPortWithPower,
     manualDischargeStopsAtLimit,
     drainAboveLimitOnAdapterDrainsThenHolds,
     idleRangeKeepsPauseUntilBelowRange,
