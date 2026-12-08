@@ -305,7 +305,8 @@ struct HoldStart {
 
 // exception: macOS 26.4+ now and then charges to 100 % to recalibrate the gauge, a cause readable only with a private entitlement, so the episode is detected from its effect (https://github.com/Vlor999/chargekeeper/commit/baf88803900433fb05626892d550d114dee14677)
 func pastLimitEpisode(_ r: PastLimitReading, since: inout Date?, holdStart: inout HoldStart?, now: Date) -> Int? {
-    guard r.adapter, let held = serviceHeldLevel(r.action, state: r.state, limit: r.limit) else { since = nil; holdStart = nil; return nil }
+    guard r.adapter else { since = nil; return nil }
+    guard let held = serviceHeldLevel(r.action, state: r.state, limit: r.limit) else { since = nil; holdStart = nil; return nil }
     let start = continuedHold(holdStart, level: held, percent: r.percent)
     holdStart = start
     guard r.percent > held else { since = nil; return nil }
