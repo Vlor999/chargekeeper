@@ -298,7 +298,7 @@ struct PastLimitReading {
     var watts: Double
 }
 
-struct HoldStart: Equatable {
+struct HoldStart {
     var level: Int
     var lowestPercent: Int
 }
