@@ -31,9 +31,7 @@ private func negotiatedMilliwatts(_ port: [String: Any]) -> Int {
 
 private func portControllerReadings(_ portControllers: Any?) -> [PortControllerReading] {
     (portControllers as? [[String: Any]] ?? []).compactMap { c in
-        guard let attach = c["PortControllerAttachCount"] as? Int, let detach = c["PortControllerDetachCount"] as? Int,
-              let maxPower = c["PortControllerMaxPower"] as? Int else { return nil }
-        return PortControllerReading(attachCount: attach, detachCount: detach, maxPowerMilliwatts: maxPower)
+        (c["PortControllerMaxPower"] as? Int).map { PortControllerReading(maxPowerMilliwatts: $0) }
     }
 }
 
