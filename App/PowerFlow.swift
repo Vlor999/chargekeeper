@@ -334,6 +334,9 @@ struct WindowVisibility: NSViewRepresentable {
                 tokens.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
                     self?.becameKey()
                 })
+                tokens.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                    DispatchQueue.main.async { self?.report() }
+                })
             }
             report()
         }
