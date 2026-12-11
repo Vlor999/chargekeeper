@@ -331,6 +331,7 @@ struct WindowVisibility: NSViewRepresentable {
                 self?.report()
             }]
             if onBecameKey != nil {
+                // exception: after a wake, macOS can post no occlusion change when the menu window opens or closes (https://github.com/Vlor999/chargekeeper/pull/120)
                 tokens.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
                     self?.becameKey()
                 })
