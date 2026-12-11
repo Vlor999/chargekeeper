@@ -96,7 +96,7 @@ final class AppModel: ObservableObject {
 
     private func fetchStatusAtMostEverySecond() {
         guard pendingFetch == nil else { return }
-        let wait = statusFetchDelay(lastFetch: lastFetch, now: Date())
+        let wait = secondsUntilNextFetch
         guard wait > 0 else { return fetchStatus() }
         let fetch = DispatchWorkItem { [weak self] in
             self?.pendingFetch = nil
@@ -127,6 +127,13 @@ final class AppModel: ObservableObject {
         serviceStatus = service.status
         let unexplained = unexplainedSleepDisabled(systemSleepDisabled: systemSleepDisabled(), serviceSleepDisabled: error == nil ? status?.sleepDisabled : nil)
         if unexplained != sleepDisabledWithoutReason { sleepDisabledWithoutReason = unexplained }
+    }
+
+    private var secondsUntilNextFetch: TimeInterval { statusFetchDelay(lastFetch: lastFetch, now: Date()) }
+
+    func refreshUnlessJustFetched() {
+        guard secondsUntilNextFetch == 0 else { return }
+        refresh()
     }
 
     var error: String? { failure.map { tr($0.localizedDescription) } }

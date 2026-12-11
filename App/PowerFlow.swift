@@ -275,7 +275,7 @@ struct CountedWhileOnScreen: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(WindowVisibility(onChange: count))
+            .background(WindowVisibility(onChange: count, onBecameKey: becameKey))
             .onAppear { tally.disappeared = false }
             .onDisappear {
                 count(onScreen: false)
@@ -288,6 +288,12 @@ struct CountedWhileOnScreen: ViewModifier {
         tally.counted = onScreen
         model.openWindowCount += onScreen ? 1 : -1
     }
+
+    private func becameKey() {
+        guard !tally.disappeared else { return }
+        guard tally.counted else { return count(onScreen: true) }
+        model.refreshUnlessJustFetched()
+    }
 }
 
 extension View {
@@ -297,28 +303,44 @@ extension View {
 // exception: a closed MenuBarExtra window is only ordered out, so its views get no onDisappear and keep running; the window occlusion state tells whether it is on screen (https://github.com/Vlor999/chargekeeper/commit/ff585d82fedc34fcd0d1ae6805f71261d6fd59f7)
 struct WindowVisibility: NSViewRepresentable {
     let onChange: (Bool) -> Void
+    var onBecameKey: (() -> Void)?
 
-    func makeNSView(context: Context) -> NSView { Probe(onChange) }
+    func makeNSView(context: Context) -> NSView { Probe(onChange, onBecameKey) }
     func updateNSView(_ view: NSView, context: Context) {}
 
     final class Probe: NSView {
         let onChange: (Bool) -> Void
-        private var token: NSObjectProtocol?
+        let onBecameKey: (() -> Void)?
+        private var tokens: [NSObjectProtocol] = []
         private weak var observed: NSWindow?
         private var last: Bool?
-        init(_ onChange: @escaping (Bool) -> Void) { self.onChange = onChange; super.init(frame: .zero) }
+        init(_ onChange: @escaping (Bool) -> Void, _ onBecameKey: (() -> Void)?) {
+            self.onChange = onChange
+            self.onBecameKey = onBecameKey
+            super.init(frame: .zero)
+        }
         required init?(coder: NSCoder) { nil }
-        deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window, window !== observed else { return }
-            if let token { NotificationCenter.default.removeObserver(token) }
+            tokens.forEach(NotificationCenter.default.removeObserver)
             observed = window
-            token = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+            tokens = [NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
                 self?.report()
+            }]
+            if onBecameKey != nil {
+                tokens.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.becameKey()
+                })
             }
             report()
+        }
+
+        private func becameKey() {
+            last = true
+            DispatchQueue.main.async { self.onBecameKey?() }
         }
 
         private func report() {
