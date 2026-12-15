@@ -265,34 +265,23 @@ struct DashboardView: View {
 }
 
 struct CountedWhileOnScreen: ViewModifier {
-    final class Tally {
-        var counted = false
-        var disappeared = false
-    }
-
     let model: AppModel
-    @State private var tally = Tally()
+    @State private var tally = OpenWindowTally()
 
     func body(content: Content) -> some View {
         content
-            .background(WindowVisibility(onChange: count, onBecameKey: becameKey))
-            .onAppear { tally.disappeared = false }
-            .onDisappear {
-                count(onScreen: false)
-                tally.disappeared = true
-            }
+            .background(WindowVisibility(onChange: { apply(tally.occlusion(onScreen: $0)) }, onBecameKey: { apply(tally.becameKey()) }))
+            .onAppear { tally.appeared() }
+            .onDisappear { apply(tally.disappeared()) }
     }
 
-    private func count(onScreen: Bool) {
-        guard !tally.disappeared, onScreen != tally.counted else { return }
-        tally.counted = onScreen
-        model.openWindowCount += onScreen ? 1 : -1
-    }
-
-    private func becameKey() {
-        guard !tally.disappeared else { return }
-        guard tally.counted else { return count(onScreen: true) }
-        model.refreshUnlessJustFetched()
+    private func apply(_ change: OpenWindowChange) {
+        switch change {
+        case .none: break
+        case .opened: model.openWindowCount += 1
+        case .closed: model.openWindowCount -= 1
+        case .refresh: model.refreshUnlessJustFetched()
+        }
     }
 }
 
@@ -300,7 +289,7 @@ extension View {
     func countedWhileOnScreen(in model: AppModel) -> some View { modifier(CountedWhileOnScreen(model: model)) }
 }
 
-// exception: a closed MenuBarExtra window is only ordered out, so its views get no onDisappear and keep running; the window occlusion state tells whether it is on screen (https://github.com/Vlor999/chargekeeper/commit/ff585d82fedc34fcd0d1ae6805f71261d6fd59f7)
+// exception: on macOS 27.2, MenuBarExtra content gets onDisappear on close and onAppear on reopen, and the reopen's onAppear can come after the window's didBecomeKey and occlusion change; a late occlusion change follows the close (https://github.com/Vlor999/chargekeeper/pull/122)
 struct WindowVisibility: NSViewRepresentable {
     let onChange: (Bool) -> Void
     var onBecameKey: (() -> Void)?

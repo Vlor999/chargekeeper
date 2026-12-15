@@ -984,6 +984,26 @@ func windowCloseKeepsThePendingFetchOnlyWhileBannersWait() {
     assert(!queue.keepsPendingFetchOnWindowClose)
 }
 
+func menuWindowReopenedBeforeItsOnAppearIsCountedAgain() {
+    let tally = OpenWindowTally()
+    assert(tally.occlusion(onScreen: false) == .none)
+    assert(tally.occlusion(onScreen: true) == .opened)
+    assert(tally.becameKey() == .refresh)
+    assert(tally.disappeared() == .closed)
+    assert(tally.occlusion(onScreen: true) == .none)
+    assert(tally.occlusion(onScreen: false) == .none)
+    assert(tally.becameKey() == .opened)
+    tally.appeared()
+    assert(tally.occlusion(onScreen: true) == .none)
+    assert(tally.occlusion(onScreen: false) == .closed)
+    assert(tally.disappeared() == .none)
+    assert(tally.becameKey() == .opened)
+    tally.appeared()
+    assert(tally.disappeared() == .closed)
+    assert(tally.occlusion(onScreen: true) == .none)
+    assert(!tally.counted)
+}
+
 func statusFetchFollowsOpenWindowsElseOnlyWaitingBanners() {
     assert(statusFetch(windowOpen: true, bannerWaiting: false) == .withPowerHistory)
     assert(statusFetch(windowOpen: true, bannerWaiting: true) == .withPowerHistory)
@@ -2008,6 +2028,7 @@ let checks: [() -> Void] = [
     statusChangeIgnoresOnlyTheSnapshotReadTime,
     statusFetchRunsNowAfterTheGapElseWaitsForTheRest,
     statusFetchFollowsOpenWindowsElseOnlyWaitingBanners,
+    menuWindowReopenedBeforeItsOnAppearIsCountedAgain,
     statusFetchWaitsAtMostTheMinimumGapAfterTheClockWentBack,
     bannerQueueShowsEachWaitingKindOnceThenEmpties,
     windowCloseKeepsThePendingFetchOnlyWhileBannersWait,
