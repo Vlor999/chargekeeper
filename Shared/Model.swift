@@ -407,7 +407,7 @@ final class OpenWindowTally {
     }
 
     func becameKey() -> OpenWindowChange {
-        guard !gone else { return .none }
+        gone = false
         return counted ? .refresh : occlusion(onScreen: true)
     }
 }

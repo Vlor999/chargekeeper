@@ -289,7 +289,7 @@ extension View {
     func countedWhileOnScreen(in model: AppModel) -> some View { modifier(CountedWhileOnScreen(model: model)) }
 }
 
-// exception: a closed MenuBarExtra window is only ordered out, so its views get no onDisappear and keep running; the window occlusion state tells whether it is on screen (https://github.com/Vlor999/chargekeeper/commit/ff585d82fedc34fcd0d1ae6805f71261d6fd59f7)
+// exception: MenuBarExtra content gets onDisappear on close and onAppear on reopen, but the reopen's onAppear comes after the window's didBecomeKey and occlusion change, and a late occlusion change follows the close (https://github.com/Vlor999/chargekeeper/pull/120)
 struct WindowVisibility: NSViewRepresentable {
     let onChange: (Bool) -> Void
     var onBecameKey: (() -> Void)?
