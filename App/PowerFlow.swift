@@ -289,7 +289,7 @@ extension View {
     func countedWhileOnScreen(in model: AppModel) -> some View { modifier(CountedWhileOnScreen(model: model)) }
 }
 
-// exception: MenuBarExtra content gets onDisappear on close and onAppear on reopen, but the reopen's onAppear comes after the window's didBecomeKey and occlusion change, and a late occlusion change follows the close (https://github.com/Vlor999/chargekeeper/pull/122)
+// exception: on macOS 27.2, MenuBarExtra content gets onDisappear on close and onAppear on reopen, and the reopen's onAppear can come after the window's didBecomeKey and occlusion change; a late occlusion change follows the close (https://github.com/Vlor999/chargekeeper/pull/122)
 struct WindowVisibility: NSViewRepresentable {
     let onChange: (Bool) -> Void
     var onBecameKey: (() -> Void)?
