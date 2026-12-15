@@ -387,6 +387,31 @@ func statusFetch(windowOpen: Bool, bannerWaiting: Bool) -> StatusFetch? {
     return bannerWaiting ? .plain : nil
 }
 
+enum OpenWindowChange: Equatable { case none, opened, closed, refresh }
+
+final class OpenWindowTally {
+    private(set) var counted = false
+    private var gone = false
+
+    func appeared() { gone = false }
+
+    func disappeared() -> OpenWindowChange {
+        defer { gone = true }
+        return occlusion(onScreen: false)
+    }
+
+    func occlusion(onScreen: Bool) -> OpenWindowChange {
+        guard !gone, onScreen != counted else { return .none }
+        counted = onScreen
+        return onScreen ? .opened : .closed
+    }
+
+    func becameKey() -> OpenWindowChange {
+        guard !gone else { return .none }
+        return counted ? .refresh : occlusion(onScreen: true)
+    }
+}
+
 enum Command: Codable {
     case status(includePowerHistory: Bool? = nil)
     case setConfig(Config)

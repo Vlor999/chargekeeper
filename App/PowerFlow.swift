@@ -265,34 +265,23 @@ struct DashboardView: View {
 }
 
 struct CountedWhileOnScreen: ViewModifier {
-    final class Tally {
-        var counted = false
-        var disappeared = false
-    }
-
     let model: AppModel
-    @State private var tally = Tally()
+    @State private var tally = OpenWindowTally()
 
     func body(content: Content) -> some View {
         content
-            .background(WindowVisibility(onChange: count, onBecameKey: becameKey))
-            .onAppear { tally.disappeared = false }
-            .onDisappear {
-                count(onScreen: false)
-                tally.disappeared = true
-            }
+            .background(WindowVisibility(onChange: { apply(tally.occlusion(onScreen: $0)) }, onBecameKey: { apply(tally.becameKey()) }))
+            .onAppear { tally.appeared() }
+            .onDisappear { apply(tally.disappeared()) }
     }
 
-    private func count(onScreen: Bool) {
-        guard !tally.disappeared, onScreen != tally.counted else { return }
-        tally.counted = onScreen
-        model.openWindowCount += onScreen ? 1 : -1
-    }
-
-    private func becameKey() {
-        guard !tally.disappeared else { return }
-        guard tally.counted else { return count(onScreen: true) }
-        model.refreshUnlessJustFetched()
+    private func apply(_ change: OpenWindowChange) {
+        switch change {
+        case .none: break
+        case .opened: model.openWindowCount += 1
+        case .closed: model.openWindowCount -= 1
+        case .refresh: model.refreshUnlessJustFetched()
+        }
     }
 }
 
