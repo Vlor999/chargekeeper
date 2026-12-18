@@ -65,6 +65,33 @@ func unplugDuringForcedDischargeReadsAsBattery() {
     assert(!adapterConnected(externalConnected: false, powerContract: false, fromPowerContract: true))
 }
 
+func adapterAfterDischargeEnds(_ msAfterEnd: Int, externalConnected: Bool = false, powerContract: Bool? = true) -> Bool {
+    let end = at(1000)
+    let now = end.addingTimeInterval(Double(msAfterEnd) / 1000)
+    return adapterConnected(externalConnected: externalConnected, powerContract: powerContract,
+                            fromPowerContract: adapterReadsFromPowerContract(dischargeForced: false, dischargeEndedAt: end, now: now))
+}
+
+func externalConnectedLagAfterDischargeEndsKeepsTheAdapter() {
+    for ms in [8, 12, 21, 23, 28] { assert(adapterAfterDischargeEnds(ms), "status ticks 8-28 ms after CHIE off read ExternalConnected false (trace 2026-12-18 13:12:40Z)") }
+    assert(!adapterAfterDischargeEnds(28, powerContract: false), "an unplug as discharge ends reads as battery")
+    assert(adapterAfterDischargeEnds(28, powerContract: nil) == false, "no PD data falls back to ExternalConnected")
+    assert(!adapterAfterDischargeEnds(Int(externalConnectedLagAfterDischarge * 1000)), "after the lag, ExternalConnected decides again")
+    assert(!adapterAfterDischargeEnds(-1), "a clock set back does not extend the lag")
+    assert(!adapterReadsFromPowerContract(dischargeForced: false, dischargeEndedAt: nil, now: at(0)))
+    assert(adapterReadsFromPowerContract(dischargeForced: true, dischargeEndedAt: nil, now: at(0)))
+}
+
+func heatHoldKeepsItsLevelThroughTheTickRightAfterAPulseEnds() {
+    var c = Config(); c.heatProtect = true; c.maxTemp = 34
+    var r = Runtime()
+    assert(tick(c, &r, 50, temp: 35, at: 0) == .hold(at: 50) && r.state == .heatProtect)
+    assert(tick(c, &r, 51, temp: 35, at: 60) == .hold(at: 50))
+    let ac = adapterAfterDischargeEnds(8)
+    assert(tick(c, &r, 50, ac: ac, temp: 35, at: 61) == .hold(at: 50) && r.state == .heatProtect && r.holdLevel == 50)
+    assert(tick(c, &r, 51, temp: 35, at: 120) == .hold(at: 50), "the hold level does not creep after a pulse")
+}
+
 func unreadablePowerContractFallsBackToExternalConnected() {
     assert(adapterConnected(externalConnected: true, powerContract: nil, fromPowerContract: true))
     assert(!adapterConnected(externalConnected: false, powerContract: nil, fromPowerContract: true))
@@ -1900,6 +1927,8 @@ let checks: [() -> Void] = [
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
     forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds,
     unplugDuringForcedDischargeReadsAsBattery,
+    externalConnectedLagAfterDischargeEndsKeepsTheAdapter,
+    heatHoldKeepsItsLevelThroughTheTickRightAfterAPulseEnds,
     unreadablePowerContractFallsBackToExternalConnected,
     powerContractNeedsAPortWithPower,
     manualDischargeStopsAtLimit,
