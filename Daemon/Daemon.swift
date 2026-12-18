@@ -15,6 +15,7 @@ struct ResetOnRestart {
     var adapterNotices = AdapterNoticeState()
     var lastAction: Action?
     var holdStart: HoldStart?
+    var dischargeEndedAt: Date?
 }
 
 enum CommandSource { case user, scheduledTask }
@@ -93,16 +94,20 @@ final class Daemon {
 
     func tick() {
         guard ticksAllowed() else { return }
-        guard let rd = readBattery(dischargeForced: hw.dischargeForced) else { return }
-        reading = rd
         let now = Date()
+        let fromPowerContract = adapterReadsFromPowerContract(dischargeForced: hw.dischargeForced, dischargeEndedAt: resetOnRestart.dischargeEndedAt, now: now)
+        guard let rd = readBattery(adapterFromPowerContract: fromPowerContract) else { return }
+        reading = rd
         if now.timeIntervalSince(lastScheduleCheck) >= 60 { runSchedule(now) }
         if now.timeIntervalSince(lastAppleLimitRead) >= appleLimitReadInterval { readAppleChargeLimit() }
         if healthSampleDue(s.healthHistory, now: now), let p = healthSample(snapshot(rd, now)) { s.healthHistory = addHealthSample(s.healthHistory, p, now: now) }
 
         let prev = s.runtime.state, prevPhase = s.runtime.calibration
         let a = decide(s.config, &s.runtime, Inputs(percent: rd.percent, adapter: rd.adapter, temperature: rd.temperature, now: now))
+        let wasDischargeForced = hw.dischargeForced
         hw.apply(a, percent: rd.percent)
+        // ponytail: only a tick records the discharge end; the tick gate and pauseChargingBeforeSleep turn CHIE off without opening the lag window (https://github.com/Vlor999/chargekeeper/issues/127)
+        if wasDischargeForced && !hw.dischargeForced { resetOnRestart.dischargeEndedAt = now }
         hw.setLED(ledColor(s.config, s.runtime, adapter: rd.adapter, percent: rd.percent))
         if prev != s.runtime.state { log("\(rd.percent)%: \(prev.rawValue) -> \(s.runtime.state.rawValue) (\(a))") }
         if prevPhase != s.runtime.calibration {

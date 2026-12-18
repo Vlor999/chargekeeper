@@ -38,6 +38,7 @@ let socketReadBufferBytes = 65536
 let heatProtectHysteresis: TimeInterval = 5 * 60
 let calibrationRestDuration: TimeInterval = 60 * 60
 let unplugConfirmDelay: TimeInterval = 10
+let externalConnectedLagAfterDischarge: TimeInterval = 1
 let adapterNoticeGap: TimeInterval = 10 * 60
 let adapterReminderAfter: TimeInterval = 60 * 60
 let flowCrestPeriodSeconds = 1.4

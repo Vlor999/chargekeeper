@@ -21,9 +21,16 @@ func adapterPowerContract(_ ports: [PortControllerReading]) -> Bool? {
     ports.isEmpty ? nil : ports.contains { $0.maxPowerMilliwatts > 0 }
 }
 
-func adapterConnected(externalConnected: Bool, powerContract: Bool?, dischargeForced: Bool) -> Bool {
-    guard dischargeForced, let powerContract else { return externalConnected }
+func adapterConnected(externalConnected: Bool, powerContract: Bool?, fromPowerContract: Bool) -> Bool {
+    guard fromPowerContract, let powerContract else { return externalConnected }
     return powerContract
+}
+
+// exception: ExternalConnected still reads false for up to ~50 ms after CHIE turns off, while the PD contract holds (https://github.com/Vlor999/chargekeeper/pull/126)
+func adapterReadsFromPowerContract(dischargeForced: Bool, dischargeEndedAt: Date?, now: Date) -> Bool {
+    guard !dischargeForced else { return true }
+    guard let dischargeEndedAt else { return false }
+    return (0..<externalConnectedLagAfterDischarge).contains(now.timeIntervalSince(dischargeEndedAt))
 }
 
 func decide(_ c: Config, _ r: inout Runtime, _ i: Inputs) -> Action {
