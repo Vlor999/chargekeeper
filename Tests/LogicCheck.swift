@@ -72,12 +72,27 @@ func adapterAfterDischargeEnds(_ msAfterEnd: Int, externalConnected: Bool = fals
                             fromPowerContract: adapterReadsFromPowerContract(dischargeForced: false, dischargeEndedAt: end, now: now))
 }
 
-func externalConnectedLagAfterDischargeEndsKeepsTheAdapter() {
+func statusTicksRightAfterDischargeEndsKeepTheAdapter() {
     for ms in [8, 12, 21, 23, 28] { assert(adapterAfterDischargeEnds(ms), "status ticks 8-28 ms after CHIE off read ExternalConnected false (trace 2026-12-18 13:12:40Z)") }
-    assert(!adapterAfterDischargeEnds(28, powerContract: false), "an unplug as discharge ends reads as battery")
-    assert(adapterAfterDischargeEnds(28, powerContract: nil) == false, "no PD data falls back to ExternalConnected")
-    assert(!adapterAfterDischargeEnds(Int(externalConnectedLagAfterDischarge * 1000)), "after the lag, ExternalConnected decides again")
-    assert(!adapterAfterDischargeEnds(-1), "a clock set back does not extend the lag")
+}
+
+func unplugAsDischargeEndsReadsAsBattery() {
+    assert(!adapterAfterDischargeEnds(28, powerContract: false))
+}
+
+func missingPowerContractAfterDischargeEndsFallsBackToExternalConnected() {
+    assert(!adapterAfterDischargeEnds(28, powerContract: nil))
+}
+
+func externalConnectedDecidesAgainOnceTheLagIsOver() {
+    assert(!adapterAfterDischargeEnds(Int(externalConnectedLagAfterDischarge * 1000)))
+}
+
+func clockSetBackDoesNotExtendTheLag() {
+    assert(!adapterAfterDischargeEnds(-1))
+}
+
+func withoutADischargeEndOnlyAForcedDischargeReadsThePowerContract() {
     assert(!adapterReadsFromPowerContract(dischargeForced: false, dischargeEndedAt: nil, now: at(0)))
     assert(adapterReadsFromPowerContract(dischargeForced: true, dischargeEndedAt: nil, now: at(0)))
 }
@@ -1927,7 +1942,12 @@ let checks: [() -> Void] = [
     adapterFollowsExternalConnectedWhileNoDischargeIsForced,
     forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds,
     unplugDuringForcedDischargeReadsAsBattery,
-    externalConnectedLagAfterDischargeEndsKeepsTheAdapter,
+    statusTicksRightAfterDischargeEndsKeepTheAdapter,
+    unplugAsDischargeEndsReadsAsBattery,
+    missingPowerContractAfterDischargeEndsFallsBackToExternalConnected,
+    externalConnectedDecidesAgainOnceTheLagIsOver,
+    clockSetBackDoesNotExtendTheLag,
+    withoutADischargeEndOnlyAForcedDischargeReadsThePowerContract,
     heatHoldKeepsItsLevelThroughTheTickRightAfterAPulseEnds,
     unreadablePowerContractFallsBackToExternalConnected,
     powerContractNeedsAPortWithPower,
