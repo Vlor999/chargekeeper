@@ -26,7 +26,7 @@ func adapterConnected(externalConnected: Bool, powerContract: Bool?, fromPowerCo
     return powerContract
 }
 
-// exception: ExternalConnected still reads false for up to ~50 ms after CHIE turns off, while the PD contract holds (trace of 2026-12-18 on M4 Pro / macOS 27.2.1, https://github.com/Vlor999/chargekeeper/issues/70)
+// exception: ExternalConnected still reads false for up to ~50 ms after CHIE turns off, while the PD contract holds (https://github.com/Vlor999/chargekeeper/pull/126)
 func adapterReadsFromPowerContract(dischargeForced: Bool, dischargeEndedAt: Date?, now: Date) -> Bool {
     guard !dischargeForced else { return true }
     guard let dischargeEndedAt else { return false }
