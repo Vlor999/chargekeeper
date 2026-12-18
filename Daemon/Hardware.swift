@@ -48,7 +48,7 @@ func readAdapterPowerContract() -> Bool? {
     smartBatteryProperties().flatMap { adapterPowerContract(portControllerReadings($0["PortControllerInfo"])) }
 }
 
-func readBattery(dischargeForced: Bool) -> Reading? {
+func readBattery(adapterFromPowerContract: Bool) -> Reading? {
     guard let p = smartBatteryProperties() else { return nil }
 
     var r = Reading()
@@ -56,7 +56,7 @@ func readBattery(dischargeForced: Bool) -> Reading? {
     r.percent = max > 0 ? cur * 100 / max : cur
     // exception: ExternalConnected reads false while CHIE forces a discharge with the adapter plugged, the PD contract stays (https://github.com/Vlor999/chargekeeper/issues/70)
     r.adapter = adapterConnected(externalConnected: p["ExternalConnected"] as? Bool ?? false, powerContract: adapterPowerContract(portControllerReadings(p["PortControllerInfo"])),
-                                 dischargeForced: dischargeForced)
+                                 fromPowerContract: adapterFromPowerContract)
     let data = p["BatteryData"] as? [String: Any] ?? [:]
     func topLevelOrBatteryData(_ k: String) -> Int? { p[k] as? Int ?? data[k] as? Int }
     r.rawMaxCapacityMAh = topLevelOrBatteryData("AppleRawMaxCapacity") ?? data["FullChargeCapacity"] as? Int

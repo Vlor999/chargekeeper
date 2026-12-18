@@ -49,25 +49,25 @@ func aboveLimitHoldsBelowLimitCharges() {
 }
 
 func adapterFollowsExternalConnectedWhileNoDischargeIsForced() {
-    assert(adapterConnected(externalConnected: true, powerContract: false, dischargeForced: false))
-    assert(!adapterConnected(externalConnected: false, powerContract: true, dischargeForced: false))
+    assert(adapterConnected(externalConnected: true, powerContract: false, fromPowerContract: false))
+    assert(!adapterConnected(externalConnected: false, powerContract: true, fromPowerContract: false))
 }
 
 func forcedDischargeKeepsTheAdapterWhileItsPowerContractHolds() {
-    assert(adapterConnected(externalConnected: false, powerContract: true, dischargeForced: true))
+    assert(adapterConnected(externalConnected: false, powerContract: true, fromPowerContract: true))
     var r = Runtime(); r.discharge = true
-    let ac = adapterConnected(externalConnected: false, powerContract: true, dischargeForced: true)
+    let ac = adapterConnected(externalConnected: false, powerContract: true, fromPowerContract: true)
     assert(tick(c, &r, 90, ac: ac) == .discharge && sleepDisabledWanted(c, .discharge, state: r.state, adapter: ac, keepAwake: false))
 }
 
 func unplugDuringForcedDischargeReadsAsBattery() {
-    assert(!adapterConnected(externalConnected: true, powerContract: false, dischargeForced: true))
-    assert(!adapterConnected(externalConnected: false, powerContract: false, dischargeForced: true))
+    assert(!adapterConnected(externalConnected: true, powerContract: false, fromPowerContract: true))
+    assert(!adapterConnected(externalConnected: false, powerContract: false, fromPowerContract: true))
 }
 
 func unreadablePowerContractFallsBackToExternalConnected() {
-    assert(adapterConnected(externalConnected: true, powerContract: nil, dischargeForced: true))
-    assert(!adapterConnected(externalConnected: false, powerContract: nil, dischargeForced: true))
+    assert(adapterConnected(externalConnected: true, powerContract: nil, fromPowerContract: true))
+    assert(!adapterConnected(externalConnected: false, powerContract: nil, fromPowerContract: true))
 }
 
 func powerContractNeedsAPortWithPower() {

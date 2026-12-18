@@ -93,7 +93,7 @@ final class Daemon {
 
     func tick() {
         guard ticksAllowed() else { return }
-        guard let rd = readBattery(dischargeForced: hw.dischargeForced) else { return }
+        guard let rd = readBattery(adapterFromPowerContract: hw.dischargeForced) else { return }
         reading = rd
         let now = Date()
         if now.timeIntervalSince(lastScheduleCheck) >= 60 { runSchedule(now) }

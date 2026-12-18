@@ -21,8 +21,8 @@ func adapterPowerContract(_ ports: [PortControllerReading]) -> Bool? {
     ports.isEmpty ? nil : ports.contains { $0.maxPowerMilliwatts > 0 }
 }
 
-func adapterConnected(externalConnected: Bool, powerContract: Bool?, dischargeForced: Bool) -> Bool {
-    guard dischargeForced, let powerContract else { return externalConnected }
+func adapterConnected(externalConnected: Bool, powerContract: Bool?, fromPowerContract: Bool) -> Bool {
+    guard fromPowerContract, let powerContract else { return externalConnected }
     return powerContract
 }
 
