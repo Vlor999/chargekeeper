@@ -436,6 +436,13 @@ struct MenuView: View {
     @AppStorage("flowInMenu") private var flowInMenu = true
     @AppStorage("keepAwakeDuration") private var awakeFor = KeepAwakeDuration.h1
     @State private var limit: Double?
+    @FocusState private var limitFieldFocused: Bool
+
+    private func commitLimit() {
+        guard let l = limit else { return }
+        m.run(.setLimit(clampedChargeLimit(Int(l))))
+        limit = nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -504,12 +511,15 @@ struct MenuView: View {
             HStack {
                 Text(tr("Charge limit"))
                 Spacer()
-                TextField("", value: Binding(get: { s.config.limit }, set: { m.run(.setLimit($0)) }), format: .number)
+                TextField("", value: Binding(get: { limit.map { Int($0) } ?? s.config.limit }, set: { limit = Double($0) }), format: .number)
                     .frame(width: 44).multilineTextAlignment(.trailing)
+                    .focused($limitFieldFocused)
+                    .onSubmit(commitLimit)
+                    .onChange(of: limitFieldFocused) { _, focused in if !focused { commitLimit() } }
                 Text("%")
             }
             Slider(value: Binding(get: { limit ?? Double(s.config.limit) }, set: { limit = $0 }), in: Double(chargeLimitPercentRange.lowerBound)...Double(chargeLimitPercentRange.upperBound), step: 1) { editing in
-                if !editing, let l = limit { m.run(.setLimit(Int(l))); limit = nil }
+                if !editing { commitLimit() }
             }
             if s.config.idle {
                 Text(tr("Idle: %d–%d %%", max(s.config.limit - s.config.idleRange, 0), s.config.limit))
